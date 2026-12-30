@@ -1144,6 +1144,111 @@ static void mz_close(void)
     if (mz.solved) pip_action(PIP_ACT_PLAY); /* playing with him counts */
 }
 
+/* ================= minesweeper: tap opens, a long press flags, the top button deals again ================= */
+#define MN 7
+#define MN_CELL 44
+#define MN_MINES 8
+static struct {
+    lv_obj_t *cell[MN * MN], *txt[MN * MN], *info;
+    uint8_t mine[MN * MN], open[MN * MN], flag[MN * MN];
+    int opened;
+    bool placed, over;
+} mn;
+
+static int mn_near(int i) /* mines around a cell */
+{
+    int n = 0;
+    for (int y = i / MN - 1; y <= i / MN + 1; y++)
+        for (int x = i % MN - 1; x <= i % MN + 1; x++)
+            if (x >= 0 && x < MN && y >= 0 && y < MN) n += mn.mine[y * MN + x];
+    return n;
+}
+
+static void mn_paint(int i, uint32_t bg, const char *t)
+{
+    lv_obj_set_style_bg_color(mn.cell[i], lv_color_hex(bg), 0);
+    lv_label_set_text(mn.txt[i], t);
+}
+
+static void mn_reveal(int i)
+{
+    if (mn.open[i] || mn.flag[i]) return;
+    mn.open[i] = 1, mn.opened++;
+    int n = mn_near(i);
+    char t[2] = {n ? '0' + n : 0, 0};
+    mn_paint(i, 0x181818, t);
+    if (n) return;
+    for (int y = i / MN - 1; y <= i / MN + 1; y++)
+        for (int x = i % MN - 1; x <= i % MN + 1; x++)
+            if (x >= 0 && x < MN && y >= 0 && y < MN) mn_reveal(y * MN + x);
+}
+
+static void mn_new(void)
+{
+    memset(mn.mine, 0, sizeof mn.mine);
+    memset(mn.open, 0, sizeof mn.open);
+    memset(mn.flag, 0, sizeof mn.flag);
+    mn.opened = 0, mn.placed = false, mn.over = false;
+    for (int i = 0; i < MN * MN; i++) mn_paint(i, 0x686868, "");
+    lv_label_set_text(mn.info, "Мин: 8");
+}
+
+static void mn_event(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (mn.over || mn.open[i]) return;
+    if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
+        mn.flag[i] = !mn.flag[i];
+        mn_paint(i, mn.flag[i] ? 0xC86400 : 0x686868, mn.flag[i] ? "!" : "");
+        return;
+    }
+    if (mn.flag[i]) return;
+    if (!mn.placed) { /* the first tap is never a mine */
+        for (int left = MN_MINES; left;) {
+            int k = lv_rand(0, MN * MN - 1);
+            if (k != i && !mn.mine[k]) mn.mine[k] = 1, left--;
+        }
+        mn.placed = true;
+    }
+    if (mn.mine[i]) {
+        for (int k = 0; k < MN * MN; k++)
+            if (mn.mine[k]) mn_paint(k, 0xC80000, "*");
+        mn.over = true;
+        lv_label_set_text(mn.info, "Бум!");
+        pip_game(PIP_GAME_WON); /* he wins */
+        return;
+    }
+    mn_reveal(i);
+    if (mn.opened == MN * MN - MN_MINES) {
+        mn.over = true;
+        lv_label_set_text(mn.info, "Победа!");
+        pip_game(PIP_GAME_LOST);
+    }
+}
+
+static bool mn_button(int id)
+{
+    if (id != PIP_BTN_PWR) return false;
+    mn_new();
+    return true;
+}
+
+static void mn_open(lv_obj_t *scr)
+{
+    mn.info = th_text(scr, th->small, th->text, "");
+    lv_obj_align(mn.info, LV_ALIGN_TOP_MID, 0, 34);
+    for (int i = 0; i < MN * MN; i++) {
+        int o = (SCR - MN * MN_CELL) / 2;
+        mn.cell[i] = th_box(scr, o + i % MN * MN_CELL, o + i / MN * MN_CELL, MN_CELL - 3, MN_CELL - 3, 6, 0x686868);
+        lv_obj_add_flag(mn.cell[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(mn.cell[i], mn_event, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(mn.cell[i], mn_event, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
+        mn.txt[i] = th_text(mn.cell[i], th->small, 0xFFFFFF, "");
+        lv_obj_center(mn.txt[i]);
+    }
+    mn_new();
+}
+
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
 #define MAX_LAPS 99
@@ -2307,8 +2412,10 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "maze", .name = "Лабиринт", .icon = ICON_MAZE, .open = mz_open, .close = mz_close, .imu = mz_imu, .button = mz_button,
      .group = "games"},
+    {.id = "mines", .name = "Сапёр", .icon = ICON_GAME, .color = 0x30B050, .open = mn_open, .button = mn_button,
+     .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 6; /* the games above are not in the menu */
+const int app_count = app_total - 7; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }
