@@ -1656,38 +1656,76 @@ static void be_open(lv_obj_t *scr)
 }
 
 /* ================= Pip behind the counter, shared by the two table games ================= */
-enum { BM_CALM, BM_SMUG, BM_SHOCK, BM_DIZZY, BM_HAPPY };
-static struct { lv_obj_t *body, *eye[2], *mouth, *cheek[2]; int mood, hold, t; } br;
+enum { BM_CALM, BM_SMUG, BM_SHOCK, BM_DIZZY, BM_HAPPY, BM_THINK, BM_DRINK };
+static struct { lv_obj_t *body, *horn[2], *eye[2], *brow[2], *mouth, *cheek[2], *hand[2], *glass; int mood, hold, t; } br;
 static void bar_mood(int m, int hold) { br.mood = m, br.hold = hold; }
-static void bar_tick(void) /* ten times a second: he breathes, blinks, sways and pulls faces */
+static int bar_wave(int t) /* -10..10, once in 16 ticks */
+{
+    static const int8_t w[] = {0, 4, 7, 9, 10, 9, 7, 4, 0, -4, -7, -9, -10, -9, -7, -4};
+    return w[t & 15];
+}
+static void bar_tick(void) /* ten times a second */
 {
     br.t++;
     if (br.hold && !--br.hold) br.mood = BM_CALM;
-    int m = br.mood, blink = br.t % 37 < 2;
-    static const int8_t wave[] = {0, 1, 2, 3, 3, 2, 1, 0, -1, -2, -3, -3, -2, -1};
-    int sway = wave[br.t % 14];
-    lv_obj_set_pos(br.body, 158 + (m == BM_DIZZY ? sway * 6 : m == BM_SHOCK ? (br.t & 1 ? 5 : -5) : 0), 88 + (m == BM_HAPPY ? -abs(sway) * 3 : sway));
+    int m = br.mood, t = br.t, idle = m == BM_CALM ? t / 60 % 3 : -1; /* at rest: watches, wipes a glass, winks */
+    int x = 233 + (m == BM_DIZZY ? bar_wave(t) * 3 : m == BM_SHOCK ? (t & 1 ? 5 : -5) : m == BM_THINK ? 10 : 0);
+    int y = 72 + (m == BM_HAPPY ? -abs(bar_wave(t * 2)) : bar_wave(t) / 4);
+    lv_obj_set_pos(br.body, x - 70, y);
     for (int i = 0; i < 2; i++) {
-        int h = blink ? 4 : m == BM_SHOCK ? 44 : m == BM_SMUG ? 14 : m == BM_DIZZY ? (i == (br.t / 5 & 1) ? 10 : 24) : m == BM_HAPPY ? 10 : 32;
+        lv_obj_set_pos(br.horn[i], x + (i ? 40 : -64), y - 16 - (m == BM_SHOCK ? 8 : 0));
+        bool wink = idle == 2 && i && t % 60 < 8;
+        int h = t % 37 < 2 || wink ? 5 : m == BM_SHOCK ? 40 : m == BM_SMUG ? 14 : m == BM_DIZZY ? (i == (t / 5 & 1) ? 10 : 26) : m == BM_HAPPY || m == BM_DRINK ? 7 : 28;
         lv_obj_set_size(br.eye[i], 24, h);
-        lv_obj_set_pos(br.eye[i], 32 + i * 62, 40 - h / 2);
-        lv_obj_set_style_opa(br.cheek[i], m == BM_DIZZY || m == BM_HAPPY ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(br.eye[i], 30 + i * 56, 42 - h / 2);
+        int by = m == BM_SHOCK ? 6 : m == BM_SMUG && i ? 14 : m == BM_THINK && i ? 10 : 20;
+        lv_obj_set_pos(br.brow[i], 28 + i * 56, by);
+        lv_obj_set_style_opa(br.cheek[i], m == BM_DIZZY || m == BM_HAPPY || m == BM_DRINK ? LV_OPA_COVER : LV_OPA_20, 0);
     }
-    int w = m == BM_SHOCK ? 22 : m == BM_CALM ? 30 : 48, h = m == BM_SHOCK ? 26 : m == BM_HAPPY ? 20 : 7;
+    int w = m == BM_SHOCK ? 22 : m == BM_DRINK ? 14 : m == BM_CALM ? 30 : m == BM_THINK ? 18 : 46, h = m == BM_SHOCK ? 24 : m == BM_HAPPY ? 20 : m == BM_DRINK ? 14 : 7;
     lv_obj_set_size(br.mouth, w, h);
-    lv_obj_set_pos(br.mouth, 75 - w / 2 + (m == BM_SMUG ? 14 : 0), 66);
+    lv_obj_set_pos(br.mouth, 70 - w / 2 + (m == BM_SMUG ? 14 : m == BM_DIZZY ? bar_wave(t) : 0), 66);
+    int lx = x - 118, ly = 172, rx = x + 82, ry = 172;
+    if (idle == 1) lx = x - 60 + bar_wave(t * 2) * 2, rx = x + 20, ry = 166;
+    if (m == BM_HAPPY) ly = ry = 100 + bar_wave(t * 3);
+    if (m == BM_SHOCK) lx = x - 100, rx = x + 64, ly = ry = 120;
+    if (m == BM_THINK) rx = x + 6 + bar_wave(t) / 3, ry = 152;
+    if (m == BM_DRINK) rx = x - 6, ry = 146;
+    if (m == BM_SMUG) ry = 132 + bar_wave(t * 2) / 2, rx = x + 96;
+    if (m == BM_DIZZY) ly += bar_wave(t + 8), ry += bar_wave(t);
+    lv_obj_set_pos(br.hand[0], lx, ly);
+    lv_obj_set_pos(br.hand[1], rx, ry);
+    bool glass = idle == 1 || m == BM_DRINK;
+    if (glass) lv_obj_remove_flag(br.glass, LV_OBJ_FLAG_HIDDEN), lv_obj_set_pos(br.glass, rx + 4, ry - 28);
+    else lv_obj_add_flag(br.glass, LV_OBJ_FLAG_HIDDEN);
 }
 static void bar_make(lv_obj_t *scr)
 {
-    br.body = th_box(scr, 158, 88, 150, 140, 60, 0x101018);
-    lv_obj_set_style_border_width(br.body, 3, 0);
+    for (int i = 0; i < 2; i++) br.horn[i] = th_box(scr, 0, 0, 24, 48, 12, 0x2FAFB8); /* two slime tufts */
+    br.body = th_box(scr, 163, 72, 140, 140, 62, 0x2FAFB8); /* a slime blob */
+    th_box(br.body, 20, 14, 34, 12, 6, 0xC8FFFA); /* shine and two bubbles */
+    th_box(br.body, 112, 96, 10, 10, 5, 0x8CEAE4);
+    th_box(br.body, 14, 100, 7, 7, 4, 0x8CEAE4);
+    lv_obj_set_style_border_width(br.body, 4, 0);
     lv_obj_set_style_border_color(br.body, lv_color_hex(th->accent), 0);
     for (int i = 0; i < 2; i++) {
-        br.cheek[i] = th_box(br.body, 10 + i * 98, 58, 26, 14, 7, 0xFF6F91);
-        br.eye[i] = th_box(br.body, 0, 0, 24, 32, 12, th_coat_color(th_coat));
+        br.cheek[i] = th_box(br.body, 8 + i * 94, 58, 28, 14, 7, 0xFF5F8A);
+        br.eye[i] = th_box(br.body, 0, 0, 24, 28, 12, 0x102030);
+        th_box(br.eye[i], 12, 3, 8, 8, 4, th_coat_color(th_coat));
+        br.brow[i] = th_box(br.body, 0, 0, 28, 5, 2, 0xE0406A);
     }
-    br.mouth = th_box(br.body, 0, 0, 30, 7, 10, 0xFFFFFF);
-    th_box(scr, 30, 205, 406, 16, 8, 0x8A5A34); /* the counter */
+    br.mouth = th_box(br.body, 0, 0, 30, 7, 10, 0x102030);
+    th_box(br.body, 42, 104, 24, 18, 5, 0xE0406A); /* bow tie */
+    th_box(br.body, 68, 104, 24, 18, 5, 0xE0406A);
+    th_box(br.body, 60, 107, 14, 12, 6, 0xFFD0DC);
+    th_box(scr, 20, 190, 426, 24, 8, 0x7A3F2A); /* the counter, with a light edge */
+    th_box(scr, 20, 190, 426, 5, 2, 0xC07850);
+    br.glass = th_box(scr, 0, 0, 28, 36, 6, 0x9FE8FF);
+    for (int i = 0; i < 2; i++) {
+        br.hand[i] = th_box(scr, 0, 0, 36, 32, 16, 0x2FAFB8);
+        lv_obj_set_style_border_width(br.hand[i], 3, 0);
+        lv_obj_set_style_border_color(br.hand[i], lv_color_hex(th->accent), 0);
+    }
     bar_mood(BM_CALM, 0);
     bar_tick();
 }
@@ -1700,18 +1738,24 @@ static void bar_show(lv_obj_t *o, bool on)
 /* ================= shotgun: live and blank shells in a hidden order, and a few items ================= */
 enum { SG_LOUPE, SG_BEER, SG_CUFFS, SG_SAW, SG_ITEMS };
 static struct {
-    lv_obj_t *info, *shell[8], *btn[2], *item[SG_ITEMS];
+    lv_obj_t *info, *shell[8], *btn[2], *item[SG_ITEMS], *turn, *gun;
+    int aim; /* 0 rests, 1 at you, 2 at Pip */
     lv_timer_t *timer;
     uint8_t live[8], have[SG_ITEMS];
     int n, at, me, him, peek, wait, dmg;
     bool mine, cuffed;
 } sg;
 static const char *const sg_names[] = {"Лупа", "Пиво", "Цепи", "Пила"};
+static const lv_point_precise_t sg_aims[3][2] = {{{150, 222}, {316, 222}}, {{233, 186}, {233, 262}}, {{233, 252}, {233, 176}}};
 static void sg_ui(void)
 {
+    bool over = sg.me <= 0 || sg.him <= 0, mine = sg.mine && !sg.wait;
+    lv_label_set_text(lv_obj_get_child(sg.turn, 0), over ? "КОНЕЦ" : sg.peek ? "ЗАРЯЖАЕМ" : mine ? "ТВОЙ ХОД" : "ХОД ПИПА");
+    lv_obj_set_style_bg_color(sg.turn, lv_color_hex(over || sg.peek ? 0x505868 : mine ? 0x1F9D55 : 0xC0392B), 0);
+    lv_line_set_points(sg.gun, sg_aims[sg.aim], 2);
     for (int i = 0; i < SG_ITEMS; i++) {
         lv_label_set_text_fmt(lv_obj_get_child(sg.item[i], 0), "%s %d", sg_names[i], sg.have[i]);
-        bar_show(sg.item[i], sg.have[i] && sg.mine && !sg.peek);
+        bar_show(sg.item[i], sg.have[i] && mine && !sg.peek && !over);
     }
 }
 static void sg_load(void)
@@ -1737,6 +1781,7 @@ static void sg_status(const char *what)
 static void sg_fire(bool at_me)
 {
     bool live = sg.live[sg.at++], self = at_me == sg.mine;
+    sg.aim = at_me ? 1 : 2;
     if (live) {
         if (at_me) sg.me -= sg.dmg;
         else sg.him -= sg.dmg;
@@ -1747,8 +1792,8 @@ static void sg_fire(bool at_me)
         if (sg.cuffed && sg.mine) sg.cuffed = false;
         else sg.mine = !sg.mine;
     }
-    sg_status(live ? "БАХ!" : "Щёлк...");
-    sg.wait = 16;
+    sg_status(live ? (at_me ? "БАХ по тебе!" : "БАХ по Пипу!") : "Щёлк, пусто");
+    sg.wait = 20;
     if (sg.me <= 0 || sg.him <= 0) {
         bool won = sg.me > 0;
         lv_label_set_text(sg.info, won ? "Ты победил!\nЖми кнопку ниже" : "Пип победил!\nЖми кнопку ниже");
@@ -1793,9 +1838,15 @@ static void sg_step(lv_timer_t *t)
         }
         return;
     }
-    if (sg.wait && --sg.wait) return;
+    if (sg.wait) {
+        if (--sg.wait) return;
+        sg.aim = 0;
+        if (!sg.mine) bar_mood(BM_THINK, 14), sg.wait = sg.at < sg.n ? 14 : 0;
+        sg_ui();
+        if (sg.wait) { sg.wait--; return; }
+    }
     if (sg.at >= sg.n) { sg_load(); return; }
-    if (!sg.mine) { /* the dealer counts what is left */
+    if (!sg.mine) { sg.aim = 0; /* the dealer counts what is left */
         int live = 0;
         for (int i = sg.at; i < sg.n; i++) live += sg.live[i];
         sg_fire(live * 2 < sg.n - sg.at);
@@ -1806,11 +1857,16 @@ static void sg_open(lv_obj_t *scr)
     bar_make(scr);
     sg.info = th_text(scr, th->small, th->text, "");
     lv_obj_set_style_text_align(sg.info, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(sg.info, LV_ALIGN_TOP_MID, 0, 30);
-    th_box(scr, 143, 196, 180, 12, 4, 0x606870); /* the gun on the counter */
-    th_box(scr, 300, 196, 60, 22, 6, 0x5A3820);
-    for (int i = 0; i < 8; i++) sg.shell[i] = th_box(scr, 105 + i * 33, 232, 22, 40, 6, 0);
-    for (int i = 0; i < SG_ITEMS; i++) sg.item[i] = set_key(scr, 45 + i * 95, 232, 90, "", sg_use, i);
+    lv_obj_align(sg.info, LV_ALIGN_TOP_MID, 0, 376);
+    sg.turn = th_box(scr, 133, 16, 200, 36, 18, 0x505868);
+    lv_obj_center(th_text(sg.turn, th->small, 0xFFFFFF, ""));
+    sg.gun = lv_line_create(scr); /* the gun: it turns to whoever is aimed at */
+    lv_obj_set_style_line_width(sg.gun, 14, 0);
+    lv_obj_set_style_line_color(sg.gun, lv_color_hex(0xB8C0CC), 0);
+    lv_obj_set_style_line_rounded(sg.gun, true, 0);
+    sg.aim = 0;
+    for (int i = 0; i < 8; i++) sg.shell[i] = th_box(scr, 105 + i * 33, 262, 22, 36, 6, 0);
+    for (int i = 0; i < SG_ITEMS; i++) sg.item[i] = set_key(scr, 45 + i * 95, 250, 90, "", sg_use, i);
     sg.btn[0] = set_key(scr, 93, 310, 135, "В себя", sg_shoot, 1);
     sg.btn[1] = set_key(scr, 238, 310, 135, "В Пипа", sg_shoot, 0);
     sg_new();
@@ -1820,7 +1876,7 @@ static void sg_close(void) { lv_timer_delete(sg.timer); }
 
 /* ================= Pip's bar: three glasses of fizz, each drinks one; whoever overflows with hiccups loses ================= */
 static struct {
-    lv_obj_t *info, *cup[3], *lab[3], *go, *change, *card[2];
+    lv_obj_t *info, *cup[3], *lab[3], *go, *change, *card[2], *meter[2];
     lv_timer_t *timer;
     int val[3], me, him, cap, round, checks, cools, shuffle, wait, mine;
     bool rerolled, hidden, over;
@@ -1837,7 +1893,11 @@ static void pb_ui(void)
 }
 static void pb_status(const char *what)
 {
-    lv_label_set_text_fmt(pb.info, "%s\nТы %d/10  Пип %d/%d", what, pb.me, pb.him, pb.cap);
+    lv_label_set_text(pb.info, what);
+    lv_obj_set_width(pb.meter[0], 1 + LV_MIN(pb.me, 10) * 13);
+    lv_obj_set_width(pb.meter[1], 1 + LV_MIN(pb.him, pb.cap) * 130 / pb.cap);
+    lv_label_set_text_fmt(lv_obj_get_child(lv_obj_get_parent(pb.meter[0]), 1), "Ты %d/10", pb.me);
+    lv_label_set_text_fmt(lv_obj_get_child(lv_obj_get_parent(pb.meter[1]), 1), "Пип %d/%d", pb.him, pb.cap);
 }
 static void pb_offer(void)
 {
@@ -1892,7 +1952,7 @@ static void pb_pick(lv_event_t *e)
     lv_obj_set_pos(pb.cup[i], 123 + i * 80, 262); /* yours comes to you, his goes up to him */
     lv_obj_set_pos(pb.cup[k], 123 + k * 80, 180);
     pb_status("Пьём!");
-    bar_mood(pb.him * 2 > pb.cap ? BM_DIZZY : pb.val[k] >= 5 ? BM_SHOCK : BM_HAPPY, 25);
+    bar_mood(BM_DRINK, 12);
     pb.wait = 20;
     bar_show(pb.card[0], false);
     bar_show(pb.card[1], false);
@@ -1900,6 +1960,7 @@ static void pb_pick(lv_event_t *e)
 static void pb_step(lv_timer_t *t)
 {
     bar_tick();
+    if (pb.wait == 10) bar_mood(pb.him * 2 > pb.cap ? BM_DIZZY : BM_HAPPY, 18);
     if (pb.shuffle) { /* the glasses change places before your eyes */
         --pb.shuffle;
         if (pb.shuffle % 3 == 0 && pb.shuffle) {
@@ -1907,7 +1968,7 @@ static void pb_step(lv_timer_t *t)
             pb.val[a] = pb.val[b], pb.val[b] = v;
         }
         for (int i = 0; i < 3; i++) lv_obj_set_pos(pb.cup[i], 123 + i * 80 + (pb.shuffle ? (int)lv_rand(0, 40) - 20 : 0), 228);
-        if (!pb.shuffle) pb_status("Выбирай стакан"), pb_ui();
+        if (!pb.shuffle) pb_status("Выбирай стакан"), pb_ui(), bar_mood(BM_SMUG, 20);
         return;
     }
     if (!pb.wait || --pb.wait) return;
@@ -1930,18 +1991,27 @@ static void pb_open(lv_obj_t *scr)
     bar_make(scr);
     pb.info = th_text(scr, th->small, th->text, "");
     lv_obj_set_style_text_align(pb.info, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(pb.info, LV_ALIGN_TOP_MID, 0, 30);
+    lv_obj_align(pb.info, LV_ALIGN_TOP_MID, 0, 22);
+    for (int i = 0; i < 2; i++) { /* two hiccup meters on the counter's front */
+        lv_obj_t *back = th_box(scr, 90 + i * 156, 300, 130, 28, 10, 0x20202C);
+        pb.meter[i] = th_box(back, 0, 0, 1, 28, 10, i ? 0xD0407A : 0x1F9D55);
+        lv_obj_center(th_text(back, th->small, 0xFFFFFF, ""));
+    }
     for (int i = 0; i < 3; i++) {
-        pb.cup[i] = th_box(scr, 123 + i * 80, 228, 60, 66, 14, 0x2AA8D8);
+        pb.cup[i] = th_box(scr, 123 + i * 80, 228, 60, 66, 14, 0xCFF4FF);
+        th_box(pb.cup[i], 6, 16, 48, 44, 10, 0xD0407A); /* the fizz and its bubbles */
+        th_box(pb.cup[i], 14, 24, 8, 8, 4, 0xFFC0D8);
+        th_box(pb.cup[i], 38, 42, 6, 6, 3, 0xFFC0D8);
         lv_obj_add_flag(pb.cup[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(pb.cup[i], pb_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         pb.lab[i] = th_text(pb.cup[i], th->small, 0xFFFFFF, "");
         lv_obj_center(pb.lab[i]);
     }
-    pb.go = set_key(scr, 93, 310, 135, "Взять", pb_key, 0);
-    pb.change = set_key(scr, 238, 310, 135, "Сменить", pb_key, 1);
-    pb.card[0] = set_key(scr, 98, 372, 132, "", pb_key, 2);
-    pb.card[1] = set_key(scr, 236, 372, 132, "", pb_key, 3);
+    pb.go = set_key(scr, 93, 336, 135, "Взять", pb_key, 0);
+    pb.change = set_key(scr, 238, 336, 135, "Сменить", pb_key, 1);
+    pb.card[0] = set_key(scr, 98, 398, 132, "", pb_key, 2);
+    pb.card[1] = set_key(scr, 236, 398, 132, "", pb_key, 3);
+    for (int i = 0; i < 2; i++) lv_obj_set_height(pb.card[i], 44), lv_obj_set_y(pb.card[i], 390);
     pb_new();
     pb.timer = lv_timer_create(pb_step, 100, NULL);
 }
