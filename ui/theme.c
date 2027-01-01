@@ -35,6 +35,14 @@ const theme_t themes[TH_COUNT] = {
                 .accent = 0x27C4F5, .good = 0x4FE3C1, .grid = 0x0E5A8A, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
                 .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
                 .meter = METER_BAR, .menu = MENU_LIST},
+    [TH_SPACE] = {.name = "Космос", .bg = 0x0A0620, .text = 0xF0EAFF, .dim = 0xA89CD0, .faint = 0x3A2C6A, .panel = 0x1C1244,
+                  .accent = 0xB58CFF, .good = 0x6FE8D0, .grid = 0xB0A8E0, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
+                  .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
+                  .meter = METER_BAR, .menu = MENU_LIST},
+    [TH_FOREST] = {.name = "Лес", .bg = 0x0A2416, .text = 0xEAF8E8, .dim = 0x94BFA0, .faint = 0x21503A, .panel = 0x153A26,
+                   .accent = 0x6FD67A, .good = 0xB8E86A, .grid = 0x1F5A38, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
+                   .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
+                   .meter = METER_BAR, .menu = MENU_LIST},
 };
 
 const theme_t *th = &themes[TH_INSTRUMENT];
@@ -48,6 +56,8 @@ uint32_t th_coat_color(int i)
         [TH_APPLE] = {0xFFFFFF, 0x7CC8FF, 0x8CF0A8, 0xFFA8C8},
         [TH_DIAG] = {0xFFFFFF, 0x9FE8FF, 0xC9B6FF, 0xFFA8B8},
         [TH_SEA] = {0xFFFFFF, 0x8FD8FF, 0x4FC3F7, 0x7FF0D8},
+        [TH_SPACE] = {0xFFFFFF, 0xC9A8FF, 0x8FD8FF, 0xFF9EDB},
+        [TH_FOREST] = {0xFFFFFF, 0xA8F0A0, 0x7FF0D8, 0xFF9EC4},
     };
     return c[theme_index()][i & 3];
 }
@@ -145,6 +155,12 @@ void th_screen(lv_obj_t *scr)
                 if (th == &themes[TH_SEA]) { /* rows of waves, only low down so text stays readable */
                     int t = (x + y / 3) % 48, w = (t < 24 ? t : 48 - t) / 4;
                     px[y * stride + x] = y > 300 && (y + w) % 28 < 3 ? dot : bg;
+                } else if (th == &themes[TH_SPACE]) { /* stars */
+                    unsigned h = (unsigned)(x / 2 * 7919 + y / 2 * 104729);
+                    px[y * stride + x] = (h ^ h >> 7) % 211 == 0 ? dot : bg;
+                } else if (th == &themes[TH_FOREST]) { /* firs along the bottom */
+                    int t = x % 58, d = t < 29 ? 29 - t : t - 29;
+                    px[y * stride + x] = y > 340 + d * 2 ? dot : bg;
                 } else
                 px[y * stride + x] = (x % 11 == 7 || x % 11 == 8) && (y % 11 == 7 || y % 11 == 8) ? dot : bg;
     }

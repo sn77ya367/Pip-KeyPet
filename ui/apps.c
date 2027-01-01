@@ -1655,6 +1655,139 @@ static void be_open(lv_obj_t *scr)
     be_show();
 }
 
+/* ================= water roulette: some shots are water, some are empty; soak Pip first ================= */
+static struct { lv_obj_t *info, *self, *him; lv_timer_t *timer; uint8_t shot[8]; int n, at, me, pip; bool mine; } wr;
+static void wr_load(void)
+{
+    wr.n = lv_rand(3, 6), wr.at = 0;
+    int w = lv_rand(1, wr.n - 1);
+    for (int i = 0; i < wr.n; i++) wr.shot[i] = i < w;
+    for (int i = wr.n - 1; i > 0; i--) { int j = lv_rand(0, i), t = wr.shot[i]; wr.shot[i] = wr.shot[j], wr.shot[j] = t; }
+    lv_label_set_text_fmt(wr.info, "Заряжено: вода %d, пусто %d", w, wr.n - w);
+}
+static void wr_fire(bool at_me)
+{
+    if (!wr.me || !wr.pip) { wr.me = wr.pip = 3, wr.mine = true; wr_load(); return; }
+    bool wet = wr.shot[wr.at++];
+    if (wet) at_me ? wr.me-- : wr.pip--;
+    bool self = at_me == wr.mine; /* an empty shot at yourself keeps the turn */
+    if (wet || !self) wr.mine = !wr.mine;
+    lv_label_set_text_fmt(wr.info, "%s Ты %d : Пип %d\n%s", wet ? "Плюх!" : "Щёлк.", wr.me, wr.pip, wr.mine ? "Твой ход" : "Ходит Пип");
+    if (!wr.me || !wr.pip) {
+        lv_label_set_text_fmt(wr.info, "%s\nЖми кнопку ниже", wr.me ? "Ты победил!" : "Пип победил!");
+        pip_game(wr.me ? PIP_GAME_LOST : PIP_GAME_WON);
+    } else if (wr.at == wr.n) wr_load();
+}
+static void wr_tap(lv_event_t *e)
+{
+    if (wr.mine || !wr.me || !wr.pip) wr_fire((intptr_t)lv_event_get_user_data(e));
+}
+static void wr_step(lv_timer_t *t)
+{
+    if (wr.mine || !wr.me || !wr.pip) return;
+    int water = 0;
+    for (int i = wr.at; i < wr.n; i++) water += wr.shot[i];
+    wr_fire(water * 2 < wr.n - wr.at); /* he counts the shots, as you can */
+}
+static void wr_open(lv_obj_t *scr)
+{
+    wr.info = th_text(scr, th->small, th->text, "");
+    lv_obj_set_style_text_align(wr.info, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(wr.info, LV_ALIGN_TOP_MID, 0, 90);
+    set_key(scr, 93, 230, 135, "В себя", wr_tap, 1);
+    set_key(scr, 238, 230, 135, "В Пипа", wr_tap, 0);
+    wr.me = wr.pip = 0;
+    wr_fire(false);
+    wr.timer = lv_timer_create(wr_step, 1600, NULL);
+}
+static void wr_close(void) { lv_timer_delete(wr.timer); }
+
+/* ================= six glasses, one with hot pepper: you and Pip drink in turn ================= */
+static struct { lv_obj_t *cup[6], *info; int bad, left; bool used[6], over; } gl;
+static void gl_new(void)
+{
+    gl.bad = lv_rand(0, 5), gl.left = 6, gl.over = false;
+    for (int i = 0; i < 6; i++) gl.used[i] = false, lv_obj_set_style_bg_color(gl.cup[i], lv_color_hex(0x1E90E0), 0);
+    lv_label_set_text(gl.info, "Выбери стакан");
+}
+static bool gl_drink(int i)
+{
+    gl.used[i] = true, gl.left--;
+    lv_obj_set_style_bg_color(gl.cup[i], lv_color_hex(i == gl.bad ? 0xD03020 : 0x303840), 0);
+    return i == gl.bad;
+}
+static void gl_tap(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (gl.over) { gl_new(); return; }
+    if (gl.used[i]) return;
+    if (gl_drink(i)) {
+        gl.over = true;
+        lv_label_set_text(gl.info, "Перец! Пип победил");
+        pip_game(PIP_GAME_WON);
+        return;
+    }
+    int k;
+    do k = lv_rand(0, 5); while (gl.used[k]);
+    gl.over = gl_drink(k);
+    lv_label_set_text(gl.info, gl.over ? "Пипу перец! Победа" : "Пип выпил. Твой ход");
+    if (gl.over) pip_game(PIP_GAME_LOST);
+}
+static void gl_open(lv_obj_t *scr)
+{
+    gl.info = th_text(scr, th->small, th->text, "");
+    lv_obj_align(gl.info, LV_ALIGN_TOP_MID, 0, 80);
+    for (int i = 0; i < 6; i++) {
+        gl.cup[i] = th_box(scr, 93 + i % 3 * 100, 140 + i / 3 * 110, 80, 95, 18, 0x1E90E0);
+        lv_obj_add_flag(gl.cup[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(gl.cup[i], gl_tap, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    gl_new();
+}
+
+/* ================= useful: a tally counter and a yes or no ================= */
+static lv_obj_t *ct_label;
+static int ct_n;
+static void ct_add(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    ct_n = k ? LV_MAX(ct_n + k, 0) : 0;
+    lv_label_set_text_fmt(ct_label, "%d", ct_n);
+}
+static void ct_open(lv_obj_t *scr)
+{
+    ct_label = th_text(scr, th->body, th->text, "");
+    lv_label_set_text_fmt(ct_label, "%d", ct_n);
+    lv_obj_align(ct_label, LV_ALIGN_TOP_MID, 0, 100);
+    set_key(scr, 143, 170, 180, "+1", ct_add, 1);
+    set_key(scr, 93, 260, 130, "-1", ct_add, -1);
+    set_key(scr, 243, 260, 130, "Сброс", ct_add, 0);
+}
+static lv_obj_t *yn_label;
+static void yn_ask(lv_event_t *e)
+{
+    static const char *const a[] = {"Да", "Нет", "Скорее да", "Скорее нет", "Спроси позже"};
+    lv_label_set_text(yn_label, a[lv_rand(0, 4)]);
+}
+static void yn_open(lv_obj_t *scr)
+{
+    yn_label = th_text(scr, th->body, th->text, "Задай вопрос");
+    lv_obj_align(yn_label, LV_ALIGN_TOP_MID, 0, 150);
+    set_key(scr, 133, 260, 200, "Ответ", yn_ask, 0);
+}
+
+/* ================= the remote for an Android phone ================= */
+bool remote_android;
+static lv_obj_t *an_label;
+static void an_show(void) { lv_label_set_text(an_label, remote_android ? "Включено" : "Выключено"); }
+static void an_flip(lv_event_t *e) { remote_android = !remote_android, an_show(); }
+static void an_open(lv_obj_t *scr)
+{
+    lv_obj_align(th_text(scr, th->small, th->text, "Пульт для Android"), LV_ALIGN_TOP_MID, 0, 100);
+    an_label = lv_obj_get_child(set_key(scr, 133, 200, 200, "", an_flip, 0), 0);
+    an_show();
+}
+
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
 #define MAX_LAPS 99
@@ -2799,6 +2932,9 @@ const app_t apps[] = {
     {.id = "coat", .name = "Цвет Пипа", .icon = ICON_PIP, .color = 0x27C4F5, .open = coat_open},
     {.id = "clockset", .name = "Время", .icon = ICON_CLOCK, .color = 0x0091FF, .open = ts_open},
     {.id = "badgeset", .name = "Мой бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = be_open},
+    {.id = "counter", .name = "Счётчик", .icon = ICON_STOPWATCH, .color = 0x34C759, .open = ct_open},
+    {.id = "yesno", .name = "Да или нет", .icon = ICON_GAME, .color = 0x8050D0, .open = yn_open},
+    {.id = "android", .name = "Android", .icon = ICON_BT, .color = 0x30B050, .open = an_open},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -2831,8 +2967,10 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "react", .name = "Реакция", .icon = ICON_GAME, .color = 0x14527A, .open = rx_open, .close = rx_close, .imu = rx_imu,
      .button = rx_button, .group = "games"},
+    {.id = "water", .name = "Рулетка", .icon = ICON_GAME, .color = 0x1E90E0, .open = wr_open, .close = wr_close, .group = "games"},
+    {.id = "glasses", .name = "Стаканчики", .icon = ICON_GAME, .color = 0xD03020, .open = gl_open, .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 11; /* the games above are not in the menu */
+const int app_count = app_total - 13; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }
