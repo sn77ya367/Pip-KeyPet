@@ -681,6 +681,7 @@ static void claim_phone(struct ble_npl_event *ev) { (void)ev; if (pending != BLE
    free (the services found then decide), a computer if not. */
 static void decide(uint16_t c, int cat)
 {
+    if (remote_android) cat = 2; /* Android often says nothing about itself, so take whoever came */
     bool slot = c == b.conn || !b.connected;
     if (cat > 1 || (cat != 1 && !slot)) { /* anything that is not a phone: a Mac calls itself a "media player" (0x0280) */
         if (c == b.conn) b = (typeof(b)){.own_addr = b.own_addr, .conn = BLE_HS_CONN_HANDLE_NONE}, ui(ui_link_off, NULL);
