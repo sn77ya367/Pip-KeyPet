@@ -1655,95 +1655,297 @@ static void be_open(lv_obj_t *scr)
     be_show();
 }
 
-/* ================= water roulette: some shots are water, some are empty; soak Pip first ================= */
-static struct { lv_obj_t *info, *self, *him; lv_timer_t *timer; uint8_t shot[8]; int n, at, me, pip; bool mine; } wr;
-static void wr_load(void)
+/* ================= Pip behind the counter, shared by the two table games ================= */
+enum { BM_CALM, BM_SMUG, BM_SHOCK, BM_DIZZY, BM_HAPPY };
+static struct { lv_obj_t *body, *eye[2], *mouth, *cheek[2]; int mood, hold, t; } br;
+static void bar_mood(int m, int hold) { br.mood = m, br.hold = hold; }
+static void bar_tick(void) /* ten times a second: he breathes, blinks, sways and pulls faces */
 {
-    wr.n = lv_rand(3, 6), wr.at = 0;
-    int w = lv_rand(1, wr.n - 1);
-    for (int i = 0; i < wr.n; i++) wr.shot[i] = i < w;
-    for (int i = wr.n - 1; i > 0; i--) { int j = lv_rand(0, i), t = wr.shot[i]; wr.shot[i] = wr.shot[j], wr.shot[j] = t; }
-    lv_label_set_text_fmt(wr.info, "Заряжено: вода %d, пусто %d", w, wr.n - w);
+    br.t++;
+    if (br.hold && !--br.hold) br.mood = BM_CALM;
+    int m = br.mood, blink = br.t % 37 < 2;
+    static const int8_t wave[] = {0, 1, 2, 3, 3, 2, 1, 0, -1, -2, -3, -3, -2, -1};
+    int sway = wave[br.t % 14];
+    lv_obj_set_pos(br.body, 158 + (m == BM_DIZZY ? sway * 6 : m == BM_SHOCK ? (br.t & 1 ? 5 : -5) : 0), 88 + (m == BM_HAPPY ? -abs(sway) * 3 : sway));
+    for (int i = 0; i < 2; i++) {
+        int h = blink ? 4 : m == BM_SHOCK ? 44 : m == BM_SMUG ? 14 : m == BM_DIZZY ? (i == (br.t / 5 & 1) ? 10 : 24) : m == BM_HAPPY ? 10 : 32;
+        lv_obj_set_size(br.eye[i], 24, h);
+        lv_obj_set_pos(br.eye[i], 32 + i * 62, 40 - h / 2);
+        lv_obj_set_style_opa(br.cheek[i], m == BM_DIZZY || m == BM_HAPPY ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    int w = m == BM_SHOCK ? 22 : m == BM_CALM ? 30 : 48, h = m == BM_SHOCK ? 26 : m == BM_HAPPY ? 20 : 7;
+    lv_obj_set_size(br.mouth, w, h);
+    lv_obj_set_pos(br.mouth, 75 - w / 2 + (m == BM_SMUG ? 14 : 0), 66);
 }
-static void wr_fire(bool at_me)
+static void bar_make(lv_obj_t *scr)
 {
-    if (!wr.me || !wr.pip) { wr.me = wr.pip = 3, wr.mine = true; wr_load(); return; }
-    bool wet = wr.shot[wr.at++];
-    if (wet) at_me ? wr.me-- : wr.pip--;
-    bool self = at_me == wr.mine; /* an empty shot at yourself keeps the turn */
-    if (wet || !self) wr.mine = !wr.mine;
-    lv_label_set_text_fmt(wr.info, "%s Ты %d : Пип %d\n%s", wet ? "Плюх!" : "Щёлк.", wr.me, wr.pip, wr.mine ? "Твой ход" : "Ходит Пип");
-    if (!wr.me || !wr.pip) {
-        lv_label_set_text_fmt(wr.info, "%s\nЖми кнопку ниже", wr.me ? "Ты победил!" : "Пип победил!");
-        pip_game(wr.me ? PIP_GAME_LOST : PIP_GAME_WON);
-    } else if (wr.at == wr.n) wr_load();
+    br.body = th_box(scr, 158, 88, 150, 140, 60, 0x101018);
+    lv_obj_set_style_border_width(br.body, 3, 0);
+    lv_obj_set_style_border_color(br.body, lv_color_hex(th->accent), 0);
+    for (int i = 0; i < 2; i++) {
+        br.cheek[i] = th_box(br.body, 10 + i * 98, 58, 26, 14, 7, 0xFF6F91);
+        br.eye[i] = th_box(br.body, 0, 0, 24, 32, 12, th_coat_color(th_coat));
+    }
+    br.mouth = th_box(br.body, 0, 0, 30, 7, 10, 0xFFFFFF);
+    th_box(scr, 30, 205, 406, 16, 8, 0x8A5A34); /* the counter */
+    bar_mood(BM_CALM, 0);
+    bar_tick();
 }
-static void wr_tap(lv_event_t *e)
+static void bar_show(lv_obj_t *o, bool on)
 {
-    if (wr.mine || !wr.me || !wr.pip) wr_fire((intptr_t)lv_event_get_user_data(e));
+    if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
-static void wr_step(lv_timer_t *t)
-{
-    if (wr.mine || !wr.me || !wr.pip) return;
-    int water = 0;
-    for (int i = wr.at; i < wr.n; i++) water += wr.shot[i];
-    wr_fire(water * 2 < wr.n - wr.at); /* he counts the shots, as you can */
-}
-static void wr_open(lv_obj_t *scr)
-{
-    wr.info = th_text(scr, th->small, th->text, "");
-    lv_obj_set_style_text_align(wr.info, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(wr.info, LV_ALIGN_TOP_MID, 0, 90);
-    set_key(scr, 93, 230, 135, "В себя", wr_tap, 1);
-    set_key(scr, 238, 230, 135, "В Пипа", wr_tap, 0);
-    wr.me = wr.pip = 0;
-    wr_fire(false);
-    wr.timer = lv_timer_create(wr_step, 1600, NULL);
-}
-static void wr_close(void) { lv_timer_delete(wr.timer); }
 
-/* ================= six glasses, one with hot pepper: you and Pip drink in turn ================= */
-static struct { lv_obj_t *cup[6], *info; int bad, left; bool used[6], over; } gl;
-static void gl_new(void)
+/* ================= shotgun: live and blank shells in a hidden order, and a few items ================= */
+enum { SG_LOUPE, SG_BEER, SG_CUFFS, SG_SAW, SG_ITEMS };
+static struct {
+    lv_obj_t *info, *shell[8], *btn[2], *item[SG_ITEMS];
+    lv_timer_t *timer;
+    uint8_t live[8], have[SG_ITEMS];
+    int n, at, me, him, peek, wait, dmg;
+    bool mine, cuffed;
+} sg;
+static const char *const sg_names[] = {"Лупа", "Пиво", "Цепи", "Пила"};
+static void sg_ui(void)
 {
-    gl.bad = lv_rand(0, 5), gl.left = 6, gl.over = false;
-    for (int i = 0; i < 6; i++) gl.used[i] = false, lv_obj_set_style_bg_color(gl.cup[i], lv_color_hex(0x1E90E0), 0);
-    lv_label_set_text(gl.info, "Выбери стакан");
+    for (int i = 0; i < SG_ITEMS; i++) {
+        lv_label_set_text_fmt(lv_obj_get_child(sg.item[i], 0), "%s %d", sg_names[i], sg.have[i]);
+        bar_show(sg.item[i], sg.have[i] && sg.mine && !sg.peek);
+    }
 }
-static bool gl_drink(int i)
+static void sg_load(void)
 {
-    gl.used[i] = true, gl.left--;
-    lv_obj_set_style_bg_color(gl.cup[i], lv_color_hex(i == gl.bad ? 0xD03020 : 0x303840), 0);
-    return i == gl.bad;
+    sg.n = lv_rand(3, 8), sg.at = 0;
+    int live = sg.n / 2;
+    for (int i = 0; i < sg.n; i++) sg.live[i] = i < live;
+    for (int i = 0; i < 8; i++) { /* shown sorted for a moment, then they go in shuffled */
+        bar_show(sg.shell[i], i < sg.n);
+        if (i < sg.n) lv_obj_set_style_bg_color(sg.shell[i], lv_color_hex(sg.live[i] ? 0xD03030 : 0x707880), 0);
+    }
+    for (int i = sg.n - 1; i > 0; i--) { int j = lv_rand(0, i), t = sg.live[i]; sg.live[i] = sg.live[j], sg.live[j] = t; }
+    sg.have[lv_rand(0, SG_ITEMS - 1)]++;
+    sg.have[lv_rand(0, SG_ITEMS - 1)]++;
+    lv_label_set_text_fmt(sg.info, "Боевых %d, холостых %d", live, sg.n - live);
+    sg.peek = 30;
+    sg_ui();
 }
-static void gl_tap(lv_event_t *e)
+static void sg_status(const char *what)
 {
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (gl.over) { gl_new(); return; }
-    if (gl.used[i]) return;
-    if (gl_drink(i)) {
-        gl.over = true;
-        lv_label_set_text(gl.info, "Перец! Пип победил");
-        pip_game(PIP_GAME_WON);
+    lv_label_set_text_fmt(sg.info, "%s\nТы %d  :  Пип %d", what, sg.me, sg.him);
+}
+static void sg_fire(bool at_me)
+{
+    bool live = sg.live[sg.at++], self = at_me == sg.mine;
+    if (live) {
+        if (at_me) sg.me -= sg.dmg;
+        else sg.him -= sg.dmg;
+    }
+    sg.dmg = 1;
+    bar_mood(live ? (at_me ? BM_HAPPY : BM_SHOCK) : BM_SMUG, 14);
+    if (!(self && !live)) { /* a blank at yourself keeps the turn */
+        if (sg.cuffed && sg.mine) sg.cuffed = false;
+        else sg.mine = !sg.mine;
+    }
+    sg_status(live ? "БАХ!" : "Щёлк...");
+    sg.wait = 16;
+    if (sg.me <= 0 || sg.him <= 0) {
+        bool won = sg.me > 0;
+        lv_label_set_text(sg.info, won ? "Ты победил!\nЖми кнопку ниже" : "Пип победил!\nЖми кнопку ниже");
+        bar_mood(won ? BM_DIZZY : BM_HAPPY, 0);
+        pip_game(won ? PIP_GAME_LOST : PIP_GAME_WON);
+        sg.mine = true, sg.wait = 0;
+    }
+    sg_ui();
+}
+static void sg_new(void)
+{
+    sg.me = sg.him = 3, sg.mine = true, sg.cuffed = false, sg.dmg = 1, sg.wait = 0;
+    memset(sg.have, 0, sizeof sg.have);
+    sg_load();
+}
+static void sg_shoot(lv_event_t *e)
+{
+    if (sg.me <= 0 || sg.him <= 0) sg_new();
+    else if (sg.mine && !sg.peek && !sg.wait && sg.at < sg.n) sg_fire((intptr_t)lv_event_get_user_data(e));
+}
+static void sg_use(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (!sg.mine || sg.wait || sg.at >= sg.n || sg.me <= 0 || sg.him <= 0) return;
+    sg.have[k]--;
+    if (k == SG_LOUPE) sg_status(sg.live[sg.at] ? "В стволе боевой" : "В стволе холостой");
+    else if (k == SG_BEER) sg_status(sg.live[sg.at++] ? "Выкинул боевой" : "Выкинул холостой"), sg.wait = 10;
+    else if (k == SG_CUFFS) sg.cuffed = true, sg_status("Пип пропустит ход"), bar_mood(BM_SHOCK, 12);
+    else sg.dmg = 2, sg_status("Двойной урон");
+    sg_ui();
+}
+static void sg_step(lv_timer_t *t)
+{
+    bar_tick();
+    if (sg.me <= 0 || sg.him <= 0) return;
+    if (sg.peek) {
+        if (!--sg.peek) {
+            for (int i = 0; i < 8; i++) bar_show(sg.shell[i], false);
+            sg_status("Твой ход");
+            sg.mine = true;
+            sg_ui();
+        }
         return;
     }
-    int k;
-    do k = lv_rand(0, 5); while (gl.used[k]);
-    gl.over = gl_drink(k);
-    lv_label_set_text(gl.info, gl.over ? "Пипу перец! Победа" : "Пип выпил. Твой ход");
-    if (gl.over) pip_game(PIP_GAME_LOST);
-}
-static void gl_open(lv_obj_t *scr)
-{
-    gl.info = th_text(scr, th->small, th->text, "");
-    lv_obj_align(gl.info, LV_ALIGN_TOP_MID, 0, 80);
-    for (int i = 0; i < 6; i++) {
-        gl.cup[i] = th_box(scr, 93 + i % 3 * 100, 140 + i / 3 * 110, 80, 95, 18, 0x1E90E0);
-        lv_obj_add_flag(gl.cup[i], LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(gl.cup[i], gl_tap, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    if (sg.wait && --sg.wait) return;
+    if (sg.at >= sg.n) { sg_load(); return; }
+    if (!sg.mine) { /* the dealer counts what is left */
+        int live = 0;
+        for (int i = sg.at; i < sg.n; i++) live += sg.live[i];
+        sg_fire(live * 2 < sg.n - sg.at);
     }
-    gl_new();
 }
+static void sg_open(lv_obj_t *scr)
+{
+    bar_make(scr);
+    sg.info = th_text(scr, th->small, th->text, "");
+    lv_obj_set_style_text_align(sg.info, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(sg.info, LV_ALIGN_TOP_MID, 0, 30);
+    th_box(scr, 143, 196, 180, 12, 4, 0x606870); /* the gun on the counter */
+    th_box(scr, 300, 196, 60, 22, 6, 0x5A3820);
+    for (int i = 0; i < 8; i++) sg.shell[i] = th_box(scr, 105 + i * 33, 232, 22, 40, 6, 0);
+    for (int i = 0; i < SG_ITEMS; i++) sg.item[i] = set_key(scr, 45 + i * 95, 232, 90, "", sg_use, i);
+    sg.btn[0] = set_key(scr, 93, 310, 135, "В себя", sg_shoot, 1);
+    sg.btn[1] = set_key(scr, 238, 310, 135, "В Пипа", sg_shoot, 0);
+    sg_new();
+    sg.timer = lv_timer_create(sg_step, 100, NULL);
+}
+static void sg_close(void) { lv_timer_delete(sg.timer); }
+
+/* ================= Pip's bar: three glasses of fizz, each drinks one; whoever overflows with hiccups loses ================= */
+static struct {
+    lv_obj_t *info, *cup[3], *lab[3], *go, *change, *card[2];
+    lv_timer_t *timer;
+    int val[3], me, him, cap, round, checks, cools, shuffle, wait, mine;
+    bool rerolled, hidden, over;
+} pb;
+static void pb_ui(void)
+{
+    for (int i = 0; i < 3; i++) lv_obj_set_pos(pb.cup[i], 123 + i * 80, 228);
+    bar_show(pb.go, !pb.hidden && !pb.over);
+    bar_show(pb.change, !pb.hidden && !pb.over && !pb.rerolled);
+    bar_show(pb.card[0], pb.hidden && pb.checks && !pb.shuffle && !pb.wait);
+    bar_show(pb.card[1], !pb.over && pb.cools && !pb.shuffle && !pb.wait);
+    lv_label_set_text_fmt(lv_obj_get_child(pb.card[0], 0), "Проверка %d", pb.checks);
+    lv_label_set_text_fmt(lv_obj_get_child(pb.card[1], 0), "Остыть %d", pb.cools);
+}
+static void pb_status(const char *what)
+{
+    lv_label_set_text_fmt(pb.info, "%s\nТы %d/10  Пип %d/%d", what, pb.me, pb.him, pb.cap);
+}
+static void pb_offer(void)
+{
+    static const int8_t bottles[] = {1, 1, 3, 3, 5, 9, -3};
+    for (int i = 0; i < 3; i++) {
+        pb.val[i] = bottles[lv_rand(0, 6)];
+        lv_label_set_text_fmt(pb.lab[i], "%d", pb.val[i]);
+        bar_show(pb.cup[i], true);
+    }
+    pb.hidden = false, pb.mine = -1;
+    pb_ui();
+}
+static void pb_new(void)
+{
+    pb.me = pb.him = 0, pb.cap = 12, pb.round = 1, pb.checks = 1, pb.cools = 1, pb.over = pb.rerolled = false, pb.wait = pb.shuffle = 0;
+    pb_status("Крепость на стаканах");
+    bar_mood(BM_SMUG, 20);
+    pb_offer();
+}
+static void pb_key(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (pb.over) { pb_new(); return; }
+    if (pb.shuffle || pb.wait) return;
+    if (k == 0) { /* lock in: hide and shuffle */
+        pb.hidden = true, pb.shuffle = 18;
+        for (int i = 0; i < 3; i++) lv_label_set_text(pb.lab[i], "?");
+    } else if (k == 1) {
+        pb.rerolled = true;
+        pb_offer();
+        return;
+    } else if (k == 2) { /* check: one glass shows itself */
+        int i = lv_rand(0, 2);
+        pb.checks--;
+        lv_label_set_text_fmt(pb.lab[i], "%d", pb.val[i]);
+    } else {
+        pb.cools--;
+        pb.me = LV_MAX(pb.me - 5, 0);
+        pb_status("Ты остыл на 5");
+    }
+    pb_ui();
+}
+static void pb_pick(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (pb.over) { pb_new(); return; }
+    if (!pb.hidden || pb.shuffle || pb.wait) return;
+    int k = (i + 1 + lv_rand(0, 1)) % 3;
+    pb.me = LV_MAX(pb.me + pb.val[i], 0);
+    pb.him = LV_MAX(pb.him + pb.val[k], 0);
+    for (int j = 0; j < 3; j++) lv_label_set_text_fmt(pb.lab[j], "%d", pb.val[j]);
+    lv_obj_set_pos(pb.cup[i], 123 + i * 80, 262); /* yours comes to you, his goes up to him */
+    lv_obj_set_pos(pb.cup[k], 123 + k * 80, 180);
+    pb_status("Пьём!");
+    bar_mood(pb.him * 2 > pb.cap ? BM_DIZZY : pb.val[k] >= 5 ? BM_SHOCK : BM_HAPPY, 25);
+    pb.wait = 20;
+    bar_show(pb.card[0], false);
+    bar_show(pb.card[1], false);
+}
+static void pb_step(lv_timer_t *t)
+{
+    bar_tick();
+    if (pb.shuffle) { /* the glasses change places before your eyes */
+        --pb.shuffle;
+        if (pb.shuffle % 3 == 0 && pb.shuffle) {
+            int a = lv_rand(0, 2), b = (a + 1) % 3, v = pb.val[a];
+            pb.val[a] = pb.val[b], pb.val[b] = v;
+        }
+        for (int i = 0; i < 3; i++) lv_obj_set_pos(pb.cup[i], 123 + i * 80 + (pb.shuffle ? (int)lv_rand(0, 40) - 20 : 0), 228);
+        if (!pb.shuffle) pb_status("Выбирай стакан"), pb_ui();
+        return;
+    }
+    if (!pb.wait || --pb.wait) return;
+    bool me = pb.me > 10, him = pb.him > pb.cap;
+    if (him && !me) {
+        if (++pb.round > 3) pb.over = true, pb_status("Пип сдался! Победа"), pip_game(PIP_GAME_LOST);
+        else pb.him = 0, pb.me = 0, pb.cap += 4, pb.cools = 1, pb_status("Раунд твой!");
+        bar_mood(BM_DIZZY, pb.over ? 0 : 25);
+    } else if (me && !him) {
+        pb.over = true, pb_status("Ты лопнул от икоты");
+        bar_mood(BM_HAPPY, 0);
+        pip_game(PIP_GAME_WON);
+    } else if (me) pb.me = pb.him = 0, pb_status("Ничья, заново");
+    else pb_status("Смотри новый набор");
+    pb.checks += lv_rand(0, 1), pb.rerolled = false;
+    pb_offer();
+}
+static void pb_open(lv_obj_t *scr)
+{
+    bar_make(scr);
+    pb.info = th_text(scr, th->small, th->text, "");
+    lv_obj_set_style_text_align(pb.info, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(pb.info, LV_ALIGN_TOP_MID, 0, 30);
+    for (int i = 0; i < 3; i++) {
+        pb.cup[i] = th_box(scr, 123 + i * 80, 228, 60, 66, 14, 0x2AA8D8);
+        lv_obj_add_flag(pb.cup[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(pb.cup[i], pb_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        pb.lab[i] = th_text(pb.cup[i], th->small, 0xFFFFFF, "");
+        lv_obj_center(pb.lab[i]);
+    }
+    pb.go = set_key(scr, 93, 310, 135, "Взять", pb_key, 0);
+    pb.change = set_key(scr, 238, 310, 135, "Сменить", pb_key, 1);
+    pb.card[0] = set_key(scr, 98, 372, 132, "", pb_key, 2);
+    pb.card[1] = set_key(scr, 236, 372, 132, "", pb_key, 3);
+    pb_new();
+    pb.timer = lv_timer_create(pb_step, 100, NULL);
+}
+static void pb_close(void) { lv_timer_delete(pb.timer); }
 
 /* ================= useful: a tally counter and a yes or no ================= */
 static lv_obj_t *ct_label;
@@ -2967,8 +3169,8 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "react", .name = "Реакция", .icon = ICON_GAME, .color = 0x14527A, .open = rx_open, .close = rx_close, .imu = rx_imu,
      .button = rx_button, .group = "games"},
-    {.id = "water", .name = "Рулетка", .icon = ICON_GAME, .color = 0x1E90E0, .open = wr_open, .close = wr_close, .group = "games"},
-    {.id = "glasses", .name = "Стаканчики", .icon = ICON_GAME, .color = 0xD03020, .open = gl_open, .group = "games"},
+    {.id = "water", .name = "Дробовик", .icon = ICON_GAME, .color = 0xB03030, .open = sg_open, .close = sg_close, .group = "games"},
+    {.id = "glasses", .name = "Бар Пипа", .icon = ICON_GAME, .color = 0x8050D0, .open = pb_open, .close = pb_close, .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
 const int app_count = app_total - 13; /* the games above are not in the menu */
