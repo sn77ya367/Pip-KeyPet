@@ -1,5 +1,7 @@
 /* The menu's apps. Each one builds its screen in open() and cleans its timers in close().
    Colours, fonts, the clock face and the meters come from the current theme (theme.h). */
+#include <sys/time.h>
+#include <time.h>
 #include "doodle.h"
 #include "maze.h"
 #include "mic.h"
@@ -1388,23 +1390,23 @@ static void coat_open(lv_obj_t *scr)
 
 /* ================= memory: repeat the order the pads lit up in ================= */
 static struct {
-    lv_obj_t *pad[4], *info;
+    lv_obj_t *pad[9], *info;
     lv_timer_t *timer;
     uint8_t seq[64];
     int len, pos, show; /* show: half-steps of the playback, -1 = the player's turn */
     bool on;
 } mm;
-static const uint32_t mm_col[4] = {0x1E90E0, 0x30B050, 0xE0A020, 0xD04060};
+static const uint32_t mm_col[9] = {0x1E90E0, 0x30B050, 0xE0A020, 0xD04060, 0x8050D0, 0x20B0A0, 0xE06020, 0x5068E0, 0xA03070};
 static void mm_light(int i, bool lit) { lv_obj_set_style_bg_color(mm.pad[i], lv_color_hex(lit ? 0xFFFFFF : mm_col[i]), 0); }
 static void mm_next(void)
 {
-    if (mm.len < 64) mm.seq[mm.len++] = lv_rand(0, 3);
+    if (mm.len < 64) mm.seq[mm.len++] = lv_rand(0, 8);
     mm.pos = 0, mm.show = 0;
     lv_label_set_text_fmt(mm.info, "Смотри: %d", mm.len);
 }
 static void mm_step(lv_timer_t *t)
 {
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 9; i++)
         if (!lv_obj_has_state(mm.pad[i], LV_STATE_PRESSED)) mm_light(i, false);
     if (!mm.on || mm.show < 0) return;
     int k = mm.show++ - 2; /* a breath first */
@@ -1437,8 +1439,8 @@ static void mm_open(lv_obj_t *scr)
 {
     mm.info = th_text(scr, th->small, th->text, "");
     lv_obj_align(mm.info, LV_ALIGN_TOP_MID, 0, 42);
-    for (int i = 0; i < 4; i++) {
-        mm.pad[i] = th_box(scr, 89 + i % 2 * 149, 89 + i / 2 * 149, 139, 139, 30, mm_col[i]);
+    for (int i = 0; i < 9; i++) {
+        mm.pad[i] = th_box(scr, 87 + i % 3 * 100, 87 + i / 3 * 100, 92, 92, 20, mm_col[i]);
         lv_obj_add_flag(mm.pad[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(mm.pad[i], mm_tap, LV_EVENT_PRESSED, (void *)(intptr_t)i);
     }
@@ -1490,6 +1492,168 @@ static void tp_open(lv_obj_t *scr)
     tp.timer = lv_timer_create(tp_step, 100, NULL);
 }
 static void tp_close(void) { lv_timer_delete(tp.timer); }
+
+/* ================= reaction: do what it says within a second ================= */
+static struct {
+    lv_obj_t *word, *info;
+    lv_timer_t *timer;
+    int want, left, score, best; /* want: -1 idle; left: tenths, above 10 = the pause before a command */
+    float rest;
+} rx;
+static const char *const rx_words[] = {"ВЕРХНЯЯ\nКНОПКА", "НИЖНЯЯ\nКНОПКА", "ЖМИ НА\nЭКРАН", "ТРЯХНИ!"};
+static bool jolt(float ax, float ay, float az, float dt, float *rest); /* the coin's shake detector */
+static void rx_new(void)
+{
+    rx.want = lv_rand(0, 3), rx.left = 18;
+    lv_label_set_text(rx.word, "...");
+}
+static void rx_do(int what)
+{
+    if (rx.want < 0) { /* any of them starts a game */
+        if (what == 3) return;
+        rx.score = 0;
+        lv_label_set_text(rx.info, "Счёт: 0");
+        rx_new();
+        return;
+    }
+    if (rx.left > 10) return; /* nothing asked yet */
+    if (what == rx.want) {
+        lv_label_set_text_fmt(rx.info, "Счёт: %d", ++rx.score);
+        rx_new();
+        return;
+    }
+    if (what == 3) return; /* a stray wobble is forgiven */
+    rx.left = 1;
+    rx.want = -2; /* wrong: ends on the next tick */
+}
+static void rx_step(lv_timer_t *t)
+{
+    if (rx.want == -1) return;
+    rx.left--;
+    if (rx.want >= 0 && rx.left == 10) lv_label_set_text(rx.word, rx_words[rx.want]);
+    if (rx.left > 0) return;
+    if (rx.score > rx.best) rx.best = rx.score;
+    rx.want = -1;
+    lv_label_set_text_fmt(rx.info, "Счёт: %d  Рекорд: %d", rx.score, rx.best);
+    lv_label_set_text(rx.word, "Мимо!\nЖми экран");
+    pip_game(PIP_GAME_WON);
+}
+static void rx_tap(lv_event_t *e) { rx_do(2); }
+static void rx_imu(float ax, float ay, float az, float dt)
+{
+    if (jolt(ax, ay, az, dt, &rx.rest)) rx_do(3);
+}
+static bool rx_button(int id)
+{
+    rx_do(id == PIP_BTN_PWR ? 0 : 1);
+    return true; /* both keys belong to the game; swipe down to leave */
+}
+static void rx_open(lv_obj_t *scr)
+{
+    rx.want = -1, rx.rest = 0.5f;
+    lv_obj_t *b = th_box(scr, 73, 103, 320, 260, 60, 0x14527A);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, rx_tap, LV_EVENT_PRESSED, NULL);
+    rx.word = th_text(b, th->body, 0xFFFFFF, "Жми экран");
+    lv_obj_set_style_text_align(rx.word, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(rx.word);
+    rx.info = th_text(scr, th->small, th->text, "Реакция");
+    lv_obj_align(rx.info, LV_ALIGN_TOP_MID, 0, 55);
+    rx.timer = lv_timer_create(rx_step, 100, NULL);
+}
+static void rx_close(void) { lv_timer_delete(rx.timer); }
+
+/* ================= a small button with a caption, for the two settings pages ================= */
+static lv_obj_t *set_key(lv_obj_t *scr, int x, int y, int w, const char *cap, lv_event_cb_t cb, int arg)
+{
+    lv_obj_t *b = th_box(scr, x, y, w, 60, 20, 0x14527A);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)(intptr_t)arg);
+    lv_obj_center(th_text(b, th->small, 0xFFFFFF, cap));
+    return b;
+}
+
+/* ================= setting the clock on the board ================= */
+#define TS_TZ (180 * 60) /* the firmware's zone until a phone says otherwise */
+static lv_obj_t *ts_label;
+static int64_t ts_now(void)
+{
+    int64_t t = time(NULL);
+    return t > 1735689600 ? t : 1798761600; /* never set: start from 2027 */
+}
+static void ts_show(void)
+{
+    int m = (int)((ts_now() + TS_TZ) / 60 % 1440);
+    lv_label_set_text_fmt(ts_label, "%02d:%02d", m / 60, m % 60);
+}
+static void ts_add(lv_event_t *e)
+{
+    int step = (int)(intptr_t)lv_event_get_user_data(e);
+    struct timeval tv = {.tv_sec = ts_now() + step * 60};
+    if (step == 1 || step == -1) tv.tv_sec -= tv.tv_sec % 60;
+    settimeofday(&tv, NULL);
+    ts_show();
+}
+static void ts_open(lv_obj_t *scr)
+{
+    ts_label = th_text(scr, th->body, th->text, "");
+    lv_obj_align(ts_label, LV_ALIGN_TOP_MID, 0, 80);
+    set_key(scr, 93, 160, 130, "Час -", ts_add, -60);
+    set_key(scr, 243, 160, 130, "Час +", ts_add, 60);
+    set_key(scr, 93, 250, 130, "Мин -", ts_add, -1);
+    set_key(scr, 243, 250, 130, "Мин +", ts_add, 1);
+    ts_show();
+}
+
+/* ================= writing the badge on the board, a letter at a time ================= */
+static const char *const be_abc[] = {"А","Б","В","Г","Д","Е","Ж","З","И","Й","К","Л","М","Н","О","П","Р","С","Т","У","Ф","Х","Ц","Ч","Ш","Щ","Ъ","Ы","Ь","Э","Ю","Я"," ","-",
+                                     "0","1","2","3","4","5","6","7","8","9"};
+#define BE_N ((int)(sizeof be_abc / sizeof *be_abc))
+static struct { lv_obj_t *name, *text, *letter; int field, at; } be;
+static char *be_buf(size_t *size)
+{
+    if (be.field == 0) return *size = sizeof profile.first, profile.first;
+    if (be.field == 1) return *size = sizeof profile.last, profile.last;
+    return *size = sizeof profile.org, profile.org;
+}
+static void be_show(void)
+{
+    static const char *const n[] = {"Имя  >", "Фамилия  >", "Подпись  >"};
+    size_t size;
+    lv_label_set_text(be.name, n[be.field]);
+    lv_label_set_text(be.text, be_buf(&size));
+    lv_label_set_text(be.letter, be.at == 32 ? "пробел" : be_abc[be.at]);
+}
+static void be_key(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    size_t size;
+    char *b = be_buf(&size);
+    size_t len = strlen(b);
+    if (k == 0) be.field = (be.field + 1) % 3;
+    else if (k == 1 || k == -1) be.at = (be.at + k + BE_N) % BE_N;
+    else if (k == 2 && len + strlen(be_abc[be.at]) < size) strcat(b, be_abc[be.at]), profile_changed();
+    else if (k == 3 && len) {
+        do len--; while (len && ((unsigned char)b[len] & 0xC0) == 0x80); /* a whole UTF-8 letter */
+        b[len] = 0, profile_changed();
+    }
+    be_show();
+}
+static void be_open(lv_obj_t *scr)
+{
+    be.field = 0, be.at = 0;
+    lv_obj_t *head = set_key(scr, 133, 45, 200, "", be_key, 0);
+    be.name = lv_obj_get_child(head, 0);
+    be.text = th_text(scr, th->small, th->text, "");
+    lv_obj_align(be.text, LV_ALIGN_TOP_MID, 0, 130);
+    set_key(scr, 73, 190, 80, "<", be_key, -1);
+    set_key(scr, 313, 190, 80, ">", be_key, 1);
+    be.letter = th_text(scr, th->body, th->text, "");
+    lv_obj_align(be.letter, LV_ALIGN_TOP_MID, 0, 202);
+    set_key(scr, 93, 290, 135, "Добавить", be_key, 2);
+    set_key(scr, 238, 290, 135, "Стереть", be_key, 3);
+    be_show();
+}
 
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
@@ -2633,6 +2797,8 @@ const app_t apps[] = {
     {.id = "games", .name = "Игры", .icon = ICON_GAME, .color = 0xDB34F2, .open = games_open},
     {.id = "style", .name = "Стиль", .icon = ICON_THEME, .color = 0x3CD3FE, .open = style_open, .button = style_button},
     {.id = "coat", .name = "Цвет Пипа", .icon = ICON_PIP, .color = 0x27C4F5, .open = coat_open},
+    {.id = "clockset", .name = "Время", .icon = ICON_CLOCK, .color = 0x0091FF, .open = ts_open},
+    {.id = "badgeset", .name = "Мой бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = be_open},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -2663,8 +2829,10 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "tap", .name = "Тапалка", .icon = ICON_GAME, .color = 0xFF9230, .open = tp_open, .close = tp_close, .button = tp_button,
      .group = "games"},
+    {.id = "react", .name = "Реакция", .icon = ICON_GAME, .color = 0x14527A, .open = rx_open, .close = rx_close, .imu = rx_imu,
+     .button = rx_button, .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 10; /* the games above are not in the menu */
+const int app_count = app_total - 11; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }
