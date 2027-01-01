@@ -260,7 +260,7 @@ _, st = run("0.1:H1 " + flick0 + " 1.2:d233,300 1.25:m233,260 1.3:m233,244 1.6:u
 ok &= check("list menu: drag up a row, hold, let go, tap the middle -> care", st["screen"] == "care", st)
 _, st = run("0.1:H3 0.2:P 0.5:d233,330 0.53:m233,280 0.56:m233,230 0.59:m233,180 0.6:u 2.2:P", 2.6)
 ok &= check("list menu: a flick coasts several rows and lands on one", st["screen"] not in ("menu", "clock", "care", "qr"), st)
-app_ids = ["bt", "clock", "care", "qr", "noise", "badge", "games", "xo", "eight", "coin", "dice", "maze", "mines", "timer", "stopwatch", "torch", "ball", "style", "notify", "music", "camera", "remote"]
+app_ids = ["bt", "clock", "care", "qr", "noise", "badge", "games", "xo", "eight", "coin", "dice", "maze", "mines", "sand", "timer", "stopwatch", "torch", "ball", "style", "notify", "music", "camera", "remote"]
 # the maze: the physics on its own (perfect mazes, a steered ball gets out, nothing shakes it through a wall), then the app
 r = subprocess.run([os.path.join(os.path.dirname(sim), "maze_test")], capture_output=True, text=True)
 ok &= check("maze: perfect mazes, a steered ball gets out, never through a wall (maze_test)", r.returncode == 0, r.stderr.strip())
@@ -291,12 +291,12 @@ _, st = run("0.05:H1 0.3:obadge", 36)
 ok &= check("the badge holds him awake", (st["display"], st["screen"]) == ("1", "badge"), st)
 img, st = run("0.3:Z", 40); img = img.convert("RGB")
 ok &= check("updating: the notice stays lit until the reset", st["display"] == "1" and img.getpixel((233, 140)) == (0, 0, 0) and max(img.crop((120, 170, 346, 210)).getdata()) > (200, 200, 200), st)
-for t in range(4):
+for t in range(5):
     bad = []
     for a in app_ids:
         img, st = run(f"0.1:H{t} 0.3:o{a}", 0.9, "th")
         lit = sum(1 for y in range(0, 466, 6) for x in range(0, 466, 6) if abs(img.getpixel((x, y)) - img.getpixel((233, 8))) > 40)
-        want = "menu" if a == "games" and t in (1, 3) else a  # in the list menu, "games" turns the list into the games
+        want = "menu" if a == "games" and t in (1, 3, 4) else a  # in the list menu, "games" turns the list into the games
         if st["screen"] != want or lit < 20: bad.append((a, st["screen"], lit))
     ok &= check(f"theme {t}: all {len(app_ids)} apps open and draw something", not bad, bad)
 
