@@ -1365,6 +1365,132 @@ static void sb_open(lv_obj_t *scr)
 
 static void sb_close(void) { lv_timer_delete(sb.timer); }
 
+/* ================= Pip's colour: four that suit the style ================= */
+static lv_obj_t *coat_dot[4];
+static void coat_paint(void)
+{
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_border_width(coat_dot[i], i == th_coat ? 6 : 0, 0);
+        lv_obj_set_style_border_color(coat_dot[i], lv_color_hex(th->accent), 0);
+    }
+}
+static void coat_pick(lv_event_t *e) { th_coat = (int)(intptr_t)lv_event_get_user_data(e), coat_paint(); }
+static void coat_open(lv_obj_t *scr)
+{
+    lv_obj_align(th_text(scr, th->small, th->text, "Цвет Пипа"), LV_ALIGN_TOP_MID, 0, 60);
+    for (int i = 0; i < 4; i++) {
+        coat_dot[i] = th_box(scr, 113 + i % 2 * 140, 120 + i / 2 * 140, 100, 100, 50, th_coat_color(i));
+        lv_obj_add_flag(coat_dot[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(coat_dot[i], coat_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    coat_paint();
+}
+
+/* ================= memory: repeat the order the pads lit up in ================= */
+static struct {
+    lv_obj_t *pad[4], *info;
+    lv_timer_t *timer;
+    uint8_t seq[64];
+    int len, pos, show; /* show: half-steps of the playback, -1 = the player's turn */
+    bool on;
+} mm;
+static const uint32_t mm_col[4] = {0x1E90E0, 0x30B050, 0xE0A020, 0xD04060};
+static void mm_light(int i, bool lit) { lv_obj_set_style_bg_color(mm.pad[i], lv_color_hex(lit ? 0xFFFFFF : mm_col[i]), 0); }
+static void mm_next(void)
+{
+    if (mm.len < 64) mm.seq[mm.len++] = lv_rand(0, 3);
+    mm.pos = 0, mm.show = 0;
+    lv_label_set_text_fmt(mm.info, "Смотри: %d", mm.len);
+}
+static void mm_step(lv_timer_t *t)
+{
+    for (int i = 0; i < 4; i++)
+        if (!lv_obj_has_state(mm.pad[i], LV_STATE_PRESSED)) mm_light(i, false);
+    if (!mm.on || mm.show < 0) return;
+    int k = mm.show++ - 2; /* a breath first */
+    if (k < 0) return;
+    if (k / 2 >= mm.len) { mm.show = -1; lv_label_set_text(mm.info, "Повтори"); return; }
+    if (!(k & 1)) mm_light(mm.seq[k / 2], true);
+}
+static void mm_tap(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (!mm.on || mm.show >= 0) return;
+    mm_light(i, true);
+    if (i != mm.seq[mm.pos]) {
+        mm.on = false;
+        lv_label_set_text_fmt(mm.info, "Счёт: %d. Кнопка", mm.len - 1);
+        pip_game(PIP_GAME_WON);
+    } else if (++mm.pos == mm.len) {
+        pip_game(PIP_GAME_LOST);
+        mm_next();
+    }
+}
+static void mm_start(void) { mm.len = 0, mm.on = true, mm_next(); }
+static bool mm_button(int id)
+{
+    if (id != PIP_BTN_PWR) return false;
+    mm_start();
+    return true;
+}
+static void mm_open(lv_obj_t *scr)
+{
+    mm.info = th_text(scr, th->small, th->text, "");
+    lv_obj_align(mm.info, LV_ALIGN_TOP_MID, 0, 42);
+    for (int i = 0; i < 4; i++) {
+        mm.pad[i] = th_box(scr, 89 + i % 2 * 149, 89 + i / 2 * 149, 139, 139, 30, mm_col[i]);
+        lv_obj_add_flag(mm.pad[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(mm.pad[i], mm_tap, LV_EVENT_PRESSED, (void *)(intptr_t)i);
+    }
+    mm_start();
+    mm.timer = lv_timer_create(mm_step, 300, NULL);
+}
+static void mm_close(void) { lv_timer_delete(mm.timer); }
+
+/* ================= how fast can you tap: ten seconds ================= */
+static struct {
+    lv_obj_t *info, *count;
+    lv_timer_t *timer;
+    int n, left, best; /* left: tenths of a second */
+} tp;
+static void tp_reset(void)
+{
+    tp.n = 0, tp.left = 100;
+    lv_label_set_text_fmt(tp.info, "Рекорд: %d", tp.best);
+    lv_label_set_text(tp.count, "Жми!");
+}
+static void tp_step(lv_timer_t *t)
+{
+    if (!tp.n || !tp.left) return;
+    if (--tp.left) { lv_label_set_text_fmt(tp.info, "%d.%d с", tp.left / 10, tp.left % 10); return; }
+    if (tp.n > tp.best) tp.best = tp.n;
+    lv_label_set_text(tp.info, "Стоп! Кнопка");
+    pip_game(PIP_GAME_LOST);
+}
+static void tp_tap(lv_event_t *e)
+{
+    if (tp.left) lv_label_set_text_fmt(tp.count, "%d", ++tp.n);
+}
+static bool tp_button(int id)
+{
+    if (id != PIP_BTN_PWR) return false;
+    tp_reset();
+    return true;
+}
+static void tp_open(lv_obj_t *scr)
+{
+    lv_obj_t *b = th_box(scr, 103, 103, 260, 260, 130, 0x1E90E0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, tp_tap, LV_EVENT_PRESSED, NULL);
+    tp.count = th_text(b, th->body, 0xFFFFFF, "");
+    lv_obj_center(tp.count);
+    tp.info = th_text(scr, th->small, th->text, "");
+    lv_obj_align(tp.info, LV_ALIGN_TOP_MID, 0, 55);
+    tp_reset();
+    tp.timer = lv_timer_create(tp_step, 100, NULL);
+}
+static void tp_close(void) { lv_timer_delete(tp.timer); }
+
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
 #define MAX_LAPS 99
@@ -2506,6 +2632,7 @@ const app_t apps[] = {
     {.id = "torch", .name = "Фонарик", .icon = ICON_TORCH, .color = 0xFFD600, .open = torch_open, .awake = true},
     {.id = "games", .name = "Игры", .icon = ICON_GAME, .color = 0xDB34F2, .open = games_open},
     {.id = "style", .name = "Стиль", .icon = ICON_THEME, .color = 0x3CD3FE, .open = style_open, .button = style_button},
+    {.id = "coat", .name = "Цвет Пипа", .icon = ICON_PIP, .color = 0x27C4F5, .open = coat_open},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -2532,8 +2659,12 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "sand", .name = "Песочница", .icon = ICON_GAME, .color = 0x1E90E0, .open = sb_open, .close = sb_close, .button = sb_button,
      .group = "games"},
+    {.id = "memory", .name = "Память", .icon = ICON_GAME, .color = 0x30B050, .open = mm_open, .close = mm_close, .button = mm_button,
+     .group = "games"},
+    {.id = "tap", .name = "Тапалка", .icon = ICON_GAME, .color = 0xFF9230, .open = tp_open, .close = tp_close, .button = tp_button,
+     .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 8; /* the games above are not in the menu */
+const int app_count = app_total - 10; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }

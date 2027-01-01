@@ -22,6 +22,8 @@ typedef struct {
 } theme_t;
 
 extern const theme_t themes[TH_COUNT];
+extern int th_coat; /* the colour of Pip's eyes, 0..3 within the style's palette */
+uint32_t th_coat_color(int i);
 extern const theme_t *th; /* the current one */
 void theme_select(int i);
 int theme_index(void);

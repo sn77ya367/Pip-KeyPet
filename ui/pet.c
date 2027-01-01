@@ -144,7 +144,7 @@ static int after(pet_t *p, int mood, float secs, int why)
 
 static void played(pet_t *p)
 {
-    p->fun = clamp01(p->fun + 0.35f), p->love = clamp01(p->love + 0.05f), p->energy = clamp01(p->energy - 0.04f);
+    p->fun = clamp01(p->fun + 0.35f), p->love = clamp01(p->love + 0.05f), p->energy = clamp01(p->energy + 0.15f); /* games wake him up */
 }
 
 int pet_event(pet_t *p, int ev)

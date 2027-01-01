@@ -38,6 +38,19 @@ const theme_t themes[TH_COUNT] = {
 };
 
 const theme_t *th = &themes[TH_INSTRUMENT];
+int th_coat;
+int theme_index(void);
+uint32_t th_coat_color(int i)
+{
+    static const uint32_t c[TH_COUNT][4] = {
+        [TH_SILENCE] = {0xFFFFFF, 0xC8C8C8, 0xFF8A80, 0xFFE0B2},
+        [TH_INSTRUMENT] = {0xFFFFFF, 0xFFB080, 0xFFD54F, 0xFF7A50},
+        [TH_APPLE] = {0xFFFFFF, 0x7CC8FF, 0x8CF0A8, 0xFFA8C8},
+        [TH_DIAG] = {0xFFFFFF, 0xE6D8C3, 0xFFC890, 0xC8E0A0},
+        [TH_SEA] = {0xFFFFFF, 0x8FD8FF, 0x4FC3F7, 0x7FF0D8},
+    };
+    return c[theme_index()][i & 3];
+}
 void theme_select(int i) { th = &themes[i >= 0 && i < TH_COUNT ? i : TH_INSTRUMENT]; }
 uint32_t th_mute(void) { return th->mute ? th->mute : th->dim; } /* the terminal's extra inks, or the nearest */
 uint32_t th_off(void) { return th->off ? th->off : th->faint; }
