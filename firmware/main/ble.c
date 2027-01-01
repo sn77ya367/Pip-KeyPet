@@ -707,7 +707,7 @@ static int on_who(uint16_t conn, const struct ble_gatt_error *err, struct ble_ga
         ble_hs_mbuf_to_flat(attr->om, &v, sizeof v, NULL);
         ESP_LOGI(TAG, "it says it is %s (appearance 0x%04x)", v >> 6 == 1 ? "a phone" : v >> 6 ? "not a phone: the computer" : "nothing", v);
         who_done = conn;
-        decide(conn, v >> 6);
+        decide(conn, remote_android && v >> 6 == 1 ? 2 : v >> 6);
     } else if (who_done != conn) decide(conn, -1); /* no answer */
     if (err->status) who_done = BLE_HS_CONN_HANDLE_NONE;
     return 0;
@@ -736,6 +736,7 @@ static int on_who_early(uint16_t conn, const struct ble_gatt_error *err, struct 
     if (err->status || !attr || conn >= 8) return 0;
     uint16_t v = 0;
     ble_hs_mbuf_to_flat(attr->om, &v, sizeof v, NULL);
+    if (remote_android && v >> 6 == 1) v = 2 << 6;
     kind[conn] = (int8_t)(v >> 6 ? v >> 6 : -1);
     ESP_LOGI(TAG, "connecting: %s (appearance 0x%04x)", v >> 6 == 1 ? "a phone" : v >> 6 ? "not a phone: the computer" : "it does not say", v);
     if (v >> 6 > 1) as_computer(conn);
