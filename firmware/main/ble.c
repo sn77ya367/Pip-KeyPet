@@ -792,7 +792,7 @@ static int gap_event(struct ble_gap_event *e, void *arg)
         if (e->connect.status) { advertise(); break; }
         if (e->connect.conn_handle < 8) since[e->connect.conn_handle] = esp_timer_get_time(), kind[e->connect.conn_handle] = 0;
         ble_gattc_read_by_uuid(e->connect.conn_handle, 1, 0xFFFF, BLE_UUID16_DECLARE(0x2A01), on_who_early, NULL);
-        if (b.connected || pending != BLE_HS_CONN_HANDLE_NONE) { /* the debug page (it writes to us) or a computer */
+        if (remote_android || b.connected || pending != BLE_HS_CONN_HANDLE_NONE) { /* the debug page (it writes to us) or a computer */
             pending2 = e->connect.conn_handle;
             ble_gap_security_initiate(pending2); /* bonded: it just encrypts, then says who it is */
             advertise();
