@@ -1148,8 +1148,9 @@ static void mz_close(void)
 #define MN 7
 #define MN_CELL 44
 #define MN_MINES 8
+#define MN_SHUT (th == &themes[TH_SEA] ? 0x2A7AB0 : 0x686868)
 static struct {
-    lv_obj_t *cell[MN * MN], *txt[MN * MN], *info;
+    lv_obj_t *cell[MN * MN], *txt[MN * MN], *info, *again;
     uint8_t mine[MN * MN], open[MN * MN], flag[MN * MN];
     int opened;
     bool placed, over;
@@ -1176,11 +1177,23 @@ static void mn_reveal(int i)
     mn.open[i] = 1, mn.opened++;
     int n = mn_near(i);
     char t[2] = {n ? '0' + n : 0, 0};
-    mn_paint(i, 0x181818, t);
+    mn_paint(i, th == &themes[TH_SEA] ? 0x06223A : 0x181818, t);
     if (n) return;
     for (int y = i / MN - 1; y <= i / MN + 1; y++)
         for (int x = i % MN - 1; x <= i % MN + 1; x++)
             if (x >= 0 && x < MN && y >= 0 && y < MN) mn_reveal(y * MN + x);
+}
+
+static void mn_count(void) /* a flag on a real mine moves it to the defused ones */
+{
+    int d = 0;
+    for (int i = 0; i < MN * MN; i++) d += mn.flag[i] && mn.mine[i];
+    lv_label_set_text_fmt(mn.info, "Мин: %d\nРазминировано: %d", MN_MINES - d, d);
+    if (d == MN_MINES) {
+        mn.over = true;
+        lv_obj_remove_flag(mn.again, LV_OBJ_FLAG_HIDDEN);
+        pip_game(PIP_GAME_LOST);
+    }
 }
 
 static void mn_new(void)
@@ -1189,8 +1202,9 @@ static void mn_new(void)
     memset(mn.open, 0, sizeof mn.open);
     memset(mn.flag, 0, sizeof mn.flag);
     mn.opened = 0, mn.placed = false, mn.over = false;
-    for (int i = 0; i < MN * MN; i++) mn_paint(i, 0x686868, "");
-    lv_label_set_text(mn.info, "Мин: 8");
+    for (int i = 0; i < MN * MN; i++) mn_paint(i, MN_SHUT, "");
+    mn_count();
+    lv_obj_add_flag(mn.again, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void mn_event(lv_event_t *e)
@@ -1199,7 +1213,8 @@ static void mn_event(lv_event_t *e)
     if (mn.over || mn.open[i]) return;
     if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
         mn.flag[i] = !mn.flag[i];
-        mn_paint(i, mn.flag[i] ? 0xC86400 : 0x686868, mn.flag[i] ? "!" : "");
+        mn_paint(i, mn.flag[i] ? (mn.mine[i] ? 0x2E9E50 : 0xC86400) : MN_SHUT, mn.flag[i] ? "!" : "");
+        mn_count();
         return;
     }
     if (mn.flag[i]) return;
@@ -1215,6 +1230,7 @@ static void mn_event(lv_event_t *e)
             if (mn.mine[k]) mn_paint(k, 0xC80000, "*");
         mn.over = true;
         lv_label_set_text(mn.info, "Бум!");
+        lv_obj_remove_flag(mn.again, LV_OBJ_FLAG_HIDDEN);
         pip_game(PIP_GAME_WON); /* he wins */
         return;
     }
@@ -1222,9 +1238,12 @@ static void mn_event(lv_event_t *e)
     if (mn.opened == MN * MN - MN_MINES) {
         mn.over = true;
         lv_label_set_text(mn.info, "Победа!");
+        lv_obj_remove_flag(mn.again, LV_OBJ_FLAG_HIDDEN);
         pip_game(PIP_GAME_LOST);
     }
 }
+
+static void mn_again(lv_event_t *e) { mn_new(); }
 
 static bool mn_button(int id)
 {
@@ -1236,18 +1255,115 @@ static bool mn_button(int id)
 static void mn_open(lv_obj_t *scr)
 {
     mn.info = th_text(scr, th->small, th->text, "");
-    lv_obj_align(mn.info, LV_ALIGN_TOP_MID, 0, 34);
+    lv_obj_align(mn.info, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_set_style_text_align(mn.info, LV_TEXT_ALIGN_CENTER, 0);
     for (int i = 0; i < MN * MN; i++) {
         int o = (SCR - MN * MN_CELL) / 2;
-        mn.cell[i] = th_box(scr, o + i % MN * MN_CELL, o + i / MN * MN_CELL, MN_CELL - 3, MN_CELL - 3, 6, 0x686868);
+        mn.cell[i] = th_box(scr, o + i % MN * MN_CELL, o + i / MN * MN_CELL, MN_CELL - 3, MN_CELL - 3, 6, MN_SHUT);
         lv_obj_add_flag(mn.cell[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(mn.cell[i], mn_event, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
         lv_obj_add_event_cb(mn.cell[i], mn_event, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
         mn.txt[i] = th_text(mn.cell[i], th->small, 0xFFFFFF, "");
         lv_obj_center(mn.txt[i]);
     }
+    mn.again = th_box(scr, (SCR - 150) / 2, 396, 150, 46, 23, 0x1E90E0);
+    lv_obj_add_flag(mn.again, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(mn.again, mn_again, LV_EVENT_CLICKED, NULL);
+    lv_obj_center(th_text(mn.again, th->small, 0xFFFFFF, "Заново"));
     mn_new();
 }
+
+/* ================= sandbox by the sea: draw with a finger, the top button changes the tool ================= */
+#define SB 24
+#define SB_CELL 12
+enum { SB_AIR, SB_SAND, SB_WATER, SB_STONE };
+static struct {
+    uint8_t g[SB][SB];
+    int tool, frame;
+    lv_obj_t *box, *info;
+    lv_timer_t *timer;
+} sb;
+static const char *const sb_names[] = {"Ластик", "Песок", "Вода", "Камень"};
+
+static bool sb_move(int x, int y, int nx, int ny) /* sand sinks through water */
+{
+    if (nx < 0 || nx >= SB || ny >= SB) return false;
+    uint8_t a = sb.g[y][x], b = sb.g[ny][nx];
+    if (b != SB_AIR && !(a == SB_SAND && b == SB_WATER)) return false;
+    sb.g[ny][nx] = a, sb.g[y][x] = b;
+    return true;
+}
+
+static void sb_step(lv_timer_t *t)
+{
+    sb.frame++;
+    for (int y = SB - 2; y >= 0; y--)
+        for (int i = 0; i < SB; i++) {
+            int x = sb.frame & 1 ? i : SB - 1 - i, d = lv_rand(0, 1) ? 1 : -1;
+            uint8_t c = sb.g[y][x];
+            if (c != SB_SAND && c != SB_WATER) continue;
+            if (sb_move(x, y, x, y + 1) || sb_move(x, y, x + d, y + 1)) continue;
+            if (c == SB_WATER) sb_move(x, y, x + d, y);
+        }
+    lv_obj_invalidate(sb.box);
+}
+
+static void sb_draw(lv_event_t *e)
+{
+    static const uint32_t col[] = {0, 0xE8C878, 0x1E90E0, 0x7A8A99};
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t o;
+    lv_obj_get_coords(sb.box, &o);
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    for (int y = 0; y < SB; y++)
+        for (int x = 0, n; x < SB; x += n) { /* one rectangle per run of the same stuff */
+            uint8_t c = sb.g[y][x];
+            for (n = 1; x + n < SB && sb.g[y][x + n] == c; n++) {}
+            if (!c) continue;
+            d.bg_color = lv_color_hex(col[c]);
+            lv_area_t a = {o.x1 + x * SB_CELL, o.y1 + y * SB_CELL, o.x1 + (x + n) * SB_CELL - 1, o.y1 + (y + 1) * SB_CELL - 1};
+            lv_draw_rect(layer, &d, &a);
+        }
+}
+
+static void sb_touch(lv_event_t *e)
+{
+    lv_point_t p;
+    lv_area_t o;
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_obj_get_coords(sb.box, &o);
+    int cx = (p.x - o.x1) / SB_CELL, cy = (p.y - o.y1) / SB_CELL;
+    for (int y = cy - 1; y <= cy; y++)
+        for (int x = cx - 1; x <= cx; x++)
+            if (x >= 0 && x < SB && y >= 0 && y < SB) sb.g[y][x] = sb.tool;
+}
+
+static bool sb_button(int id)
+{
+    if (id != PIP_BTN_PWR) return false;
+    sb.tool = (sb.tool + 1) % 4;
+    lv_label_set_text(sb.info, sb_names[sb.tool]);
+    if (sb.tool == SB_WATER) pip_react(PIP_HAPPY, 4, "splash");
+    return true;
+}
+
+static void sb_open(lv_obj_t *scr)
+{
+    memset(sb.g, SB_AIR, sizeof sb.g); /* a sea with a sandy bed */
+    for (int y = SB - 8; y < SB; y++) memset(sb.g[y], y < SB - 3 ? SB_WATER : SB_SAND, SB);
+    sb.tool = SB_SAND;
+    sb.box = th_box(scr, (SCR - SB * SB_CELL) / 2, 89, SB * SB_CELL, SB * SB_CELL, 0, 0x052038);
+    lv_obj_add_flag(sb.box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(sb.box, LV_OBJ_FLAG_GESTURE_BUBBLE); /* drawing downwards must not leave the game */
+    lv_obj_add_event_cb(sb.box, sb_touch, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(sb.box, sb_draw, LV_EVENT_DRAW_MAIN_END, NULL);
+    sb.info = th_text(scr, th->small, th->text, sb_names[sb.tool]);
+    lv_obj_align(sb.info, LV_ALIGN_TOP_MID, 0, 50);
+    sb.timer = lv_timer_create(sb_step, 100, NULL);
+}
+
+static void sb_close(void) { lv_timer_delete(sb.timer); }
 
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
@@ -2414,8 +2530,10 @@ const app_t apps[] = {
      .group = "games"},
     {.id = "mines", .name = "Сапёр", .icon = ICON_GAME, .color = 0x30B050, .open = mn_open, .button = mn_button,
      .group = "games"},
+    {.id = "sand", .name = "Песочница", .icon = ICON_GAME, .color = 0x1E90E0, .open = sb_open, .close = sb_close, .button = sb_button,
+     .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 7; /* the games above are not in the menu */
+const int app_count = app_total - 8; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }

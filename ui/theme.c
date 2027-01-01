@@ -31,6 +31,10 @@ const theme_t themes[TH_COUNT] = {
                  .accent = 0xE6D8C3, .good = 0xE6D8C3, .grid = 0x5A3530, .mute = 0x8A6A60, .off = 0x4F2B26, .small = &font_diag_20, .body = &font_diag_28,
                  .digits = &font_diag_96, .big = &font_diag_56, .title = &font_diag_40, .tiny = &font_diag_16, .tiny_bold = &font_diag_16b, .button = &font_diag_20b, .caps = true, .radius = 0, .icons = ICONS_BLOCKS, .clock = CLOCK_BLOCKS,
                  .meter = METER_BLOCKS, .menu = MENU_LIST},
+    [TH_SEA] = {.name = "Море", .bg = 0x042A4A, .text = 0xE8F6FF, .dim = 0x8FC3E0, .faint = 0x155A80, .panel = 0x0B4068,
+                .accent = 0x27C4F5, .good = 0x4FE3C1, .grid = 0x0E5A8A, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
+                .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
+                .meter = METER_BAR, .menu = MENU_LIST},
 };
 
 const theme_t *th = &themes[TH_INSTRUMENT];
@@ -125,6 +129,10 @@ void th_screen(lv_obj_t *scr)
         uint32_t stride = grid_bg->header.stride / 2;
         for (int y = 0; y < SCR; y++)
             for (int x = 0; x < SCR; x++) /* a 2x2 dot in the gap between cells, which start at 9 + 11k */
+                if (th == &themes[TH_SEA]) { /* rows of waves, only low down so text stays readable */
+                    int t = (x + y / 3) % 48, w = (t < 24 ? t : 48 - t) / 4;
+                    px[y * stride + x] = y > 300 && (y + w) % 28 < 3 ? dot : bg;
+                } else
                 px[y * stride + x] = (x % 11 == 7 || x % 11 == 8) && (y % 11 == 7 || y % 11 == 8) ? dot : bg;
     }
     lv_obj_set_style_bg_image_src(scr, grid_bg, 0);

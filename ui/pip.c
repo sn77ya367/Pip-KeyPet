@@ -588,6 +588,14 @@ static void update(float dt)
 {
     power(dt);
     /* reactions */
+    static float whim = 60; /* now and then he does something of his own */
+    if ((whim -= dt) <= 0) {
+        static const uint8_t moods[] = {PIP_CHEEKY, PIP_AMAZED, PIP_CURIOUS, PIP_SMUG, PIP_COMFY};
+        static const char *const names[] = {"cheeky", "amazed", "nosy", "smug", "comfy"};
+        int k = lv_rand(0, 4);
+        if (!s.touching && !s.imu.face_down) react(moods[k], 4, names[k]);
+        whim = 40 + lv_rand(0, 50);
+    }
     s.annoy = fmaxf(0, s.annoy - dt * 0.4f);
     s.shakes = fmaxf(0, s.shakes - dt / 20); /* three shakes within about a minute */
     if (s.petting && s.touching && (s.pet_recent -= dt) > 0) {
