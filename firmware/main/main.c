@@ -67,6 +67,7 @@ static void theme_load(void)
     int8_t v;
     if (nvs_open("keypet", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_i8(h, "theme", &v) == ESP_OK && v >= 0 && v < TH_COUNT && !themes[v].hidden) theme_select(v), theme_saved = v;
+    if (nvs_get_i8(h, "coat", &v) == ESP_OK) th_coat = v & 3;
     nvs_close(h);
 }
 
@@ -140,10 +141,12 @@ static void settings_load(void)
 static void theme_keep(void)
 {
     int v = theme_index();
-    if (v == theme_saved) return;
+    static int coat_saved = -1;
+    if (v == theme_saved && th_coat == coat_saved) return;
     nvs_handle_t h;
     if (nvs_open("keypet", NVS_READWRITE, &h) != ESP_OK) return;
     if (nvs_set_i8(h, "theme", (int8_t)v) == ESP_OK) nvs_commit(h), theme_saved = v;
+    if (nvs_set_i8(h, "coat", (int8_t)th_coat) == ESP_OK) nvs_commit(h), coat_saved = th_coat;
     nvs_close(h);
 }
 
