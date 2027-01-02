@@ -1657,43 +1657,28 @@ static void be_open(lv_obj_t *scr)
 
 /* ================= Pip behind the counter, shared by the two table games ================= */
 enum { BM_CALM, BM_SMUG, BM_SHOCK, BM_DIZZY, BM_HAPPY, BM_THINK, BM_DRINK };
-static struct { lv_obj_t *body, *horn[2], *eye[2], *brow[2], *mouth, *cheek[2], *hand[2], *glass, *star[3]; int mood, hold, t; bool lost; } br;
+#include "bar_art.h"
+static struct { lv_obj_t *img, *star[3]; int mood, hold, t; bool lost; } br;
 static void bar_mood(int m, int hold) { br.mood = m, br.hold = hold; }
-static int bar_wave(int t) /* -10..10, once in 16 ticks */
+static void bar_melt(void *var, int32_t v) /* beaten: he reels, stretches and sinks behind the counter, smoothly */
 {
-    static const int8_t w[] = {0, 4, 7, 9, 10, 9, 7, 4, 0, -4, -7, -9, -10, -9, -7, -4};
-    return w[t & 15];
-}
-/* beaten: he reels, stretches up and melts into a puddle, with stars going round. Drawn every frame, so it is smooth */
-static void bar_melt(void *var, int32_t v) /* v: 0..3600 ms */
-{
-    int sway = v < 1000 ? lv_trigo_sin(v * 720 / 1000 % 360) * (1000 - v) / 1000 * 22 / 32767 : 0;
-    int up = v < 900 ? 0 : v < 1400 ? (v - 900) * 30 / 500 : 30; /* a last stretch */
-    int m = v < 1400 ? 0 : v < 2900 ? (v - 1400) * 1000 / 1500 : 1000;
-    m = m * m / 1000 * (3000 - 2 * m) / 1000; /* ease in and out */
-    int w = 140 - up / 2 + m * 130 / 1000, h = 140 + up - m * 132 / 1000, x = 233 + sway, y = 196 - h;
-    lv_obj_set_size(br.body, w, h);
-    lv_obj_set_pos(br.body, x - w / 2, y);
-    for (int i = 0; i < 2; i++) {
-        lv_obj_set_pos(br.horn[i], x + (i ? w / 2 - 30 : -w / 2 + 6), y - 16 + m * 20 / 1000);
-        lv_obj_set_size(br.eye[i], 24, v < 1400 ? 10 : 5);
-        lv_obj_set_pos(br.eye[i], w / 2 - 42 + i * 60, h / 4);
-        lv_obj_add_flag(br.brow[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(br.hand[i], x + (i ? w / 2 - 14 : -w / 2 - 22), 130 + m * 40 / 1000);
-    }
-    lv_obj_set_size(br.mouth, 26, 22 - m * 14 / 1000);
-    lv_obj_set_pos(br.mouth, w / 2 - 13, h / 2);
+    int sway = v < 1200 ? lv_trigo_sin(v * 720 / 1200 % 360) * 20 / 32767 : 0;
+    int m = v < 1400 ? 0 : v < 3000 ? (v - 1400) * 1000 / 1600 : 1000;
+    m = m * m / 1000 * (3000 - 2 * m) / 1000;
+    lv_image_set_scale_x(br.img, 256 + m * 90 / 1000);
+    lv_image_set_scale_y(br.img, 256 - m * 170 / 1000);
+    lv_obj_set_pos(br.img, 133 + sway, 46);
     for (int i = 0; i < 3; i++) {
         int a = (v / 4 + i * 120) % 360;
-        lv_obj_set_pos(br.star[i], x - 6 + lv_trigo_cos(a) * 66 / 32767, y - 14 + lv_trigo_sin(a) * 16 / 32767);
+        lv_obj_set_pos(br.star[i], 227 + lv_trigo_cos(a) * 62 / 32767, 52 + m * 80 / 1000 + lv_trigo_sin(a) * 14 / 32767);
     }
 }
 static void bar_lose(void)
 {
     if (br.lost) return;
     br.lost = true;
-    for (int i = 0; i < 3; i++) br.star[i] = th_box(lv_obj_get_parent(br.body), 0, 0, 12, 12, 6, 0xFFE060);
-    lv_obj_add_flag(br.glass, LV_OBJ_FLAG_HIDDEN);
+    lv_image_set_src(br.img, &art_lose);
+    for (int i = 0; i < 3; i++) br.star[i] = th_box(lv_obj_get_parent(br.img), 0, 0, 12, 12, 6, 0xFFE060);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, &br);
@@ -1708,84 +1693,30 @@ static void bar_alive(void)
     br.lost = false;
     lv_anim_delete(&br, bar_melt);
     for (int i = 0; i < 3; i++) lv_obj_delete(br.star[i]);
-    for (int i = 0; i < 2; i++) lv_obj_remove_flag(br.brow[i], LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_size(br.body, 140, 140);
+    lv_image_set_scale(br.img, 256);
 }
-static void bar_tick(void) /* ten times a second */
+static void bar_tick(void) /* ten times a second: breathing, blinking, a face for every mood */
 {
     if (br.lost) return;
     br.t++;
     if (br.hold && !--br.hold) br.mood = BM_CALM;
-    int m = br.mood, t = br.t, idle = m == BM_CALM ? t / 60 % 3 : -1; /* at rest: watches, wipes a glass, winks */
-    int x = 233 + (m == BM_DIZZY ? bar_wave(t) * 3 : m == BM_SHOCK ? (t & 1 ? 5 : -5) : m == BM_THINK ? 10 : 0);
-    int y = 72 + (m == BM_HAPPY ? -abs(bar_wave(t * 2)) : bar_wave(t) / 4);
-    lv_obj_set_pos(br.body, x - 70, y);
-    for (int i = 0; i < 2; i++) {
-        lv_obj_set_pos(br.horn[i], x + (i ? 40 : -64), y - 16 - (m == BM_SHOCK ? 8 : 0));
-        bool wink = idle == 2 && i && t % 60 < 8;
-        int h = t % 37 < 2 || wink ? 5 : m == BM_SHOCK ? 40 : m == BM_SMUG ? 14 : m == BM_DIZZY ? (i == (t / 5 & 1) ? 10 : 26) : m == BM_HAPPY || m == BM_DRINK ? 7 : 28;
-        lv_obj_set_size(br.eye[i], 24, h);
-        lv_obj_set_pos(br.eye[i], 30 + i * 56, 42 - h / 2);
-        int by = m == BM_SHOCK ? 6 : m == BM_SMUG && i ? 14 : m == BM_THINK && i ? 10 : 20;
-        lv_obj_set_pos(br.brow[i], 28 + i * 56, by);
-        lv_obj_set_style_opa(br.cheek[i], m == BM_DIZZY || m == BM_HAPPY || m == BM_DRINK ? LV_OPA_COVER : LV_OPA_20, 0);
-    }
-    int w = m == BM_SHOCK ? 22 : m == BM_DRINK ? 14 : m == BM_CALM ? 30 : m == BM_THINK ? 18 : 46, h = m == BM_SHOCK ? 24 : m == BM_HAPPY ? 20 : m == BM_DRINK ? 14 : 7;
-    lv_obj_set_size(br.mouth, w, h);
-    lv_obj_set_pos(br.mouth, 70 - w / 2 + (m == BM_SMUG ? 14 : m == BM_DIZZY ? bar_wave(t) : 0), 66);
-    int lx = x - 118, ly = 172, rx = x + 82, ry = 172;
-    if (idle == 1) lx = x - 60 + bar_wave(t * 2) * 2, rx = x + 20, ry = 166;
-    if (m == BM_HAPPY) ly = ry = 100 + bar_wave(t * 3);
-    if (m == BM_SHOCK) lx = x - 100, rx = x + 64, ly = ry = 120;
-    if (m == BM_THINK) rx = x + 6 + bar_wave(t) / 3, ry = 152;
-    if (m == BM_DRINK) rx = x - 6, ry = 146;
-    if (m == BM_SMUG) ry = 132 + bar_wave(t * 2) / 2, rx = x + 96;
-    if (m == BM_DIZZY) ly += bar_wave(t + 8), ry += bar_wave(t);
-    lv_obj_set_pos(br.hand[0], lx, ly);
-    lv_obj_set_pos(br.hand[1], rx, ry);
-    bool glass = idle == 1 || m == BM_DRINK;
-    if (glass) lv_obj_remove_flag(br.glass, LV_OBJ_FLAG_HIDDEN), lv_obj_set_pos(br.glass, rx + 4, ry - 28);
-    else lv_obj_add_flag(br.glass, LV_OBJ_FLAG_HIDDEN);
+    int m = br.mood, t = br.t;
+    static const int8_t wave[] = {0, 1, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 1, 0, 0};
+    const lv_image_dsc_t *f = m == BM_SHOCK ? &art_shock : m == BM_HAPPY || m == BM_DRINK || m == BM_DIZZY ? &art_happy
+                              : m == BM_SMUG || m == BM_THINK || t % 80 > 64 ? &art_smug : t % 37 < 2 ? &art_blink : &art_calm;
+    if (lv_image_get_src(br.img) != f) lv_image_set_src(br.img, f);
+    int x = 133 + (m == BM_DIZZY ? wave[t % 16] * 5 - 10 : m == BM_SHOCK ? (t & 1 ? 4 : -4) : 0);
+    int y = 46 + (m == BM_HAPPY ? -wave[t * 3 % 16] * 2 : wave[t / 2 % 16]);
+    lv_obj_set_pos(br.img, x, y);
 }
 static void bar_make(lv_obj_t *scr)
 {
-    for (int i = 0; i < 2; i++) br.horn[i] = th_box(scr, 0, 0, 24, 48, 12, 0x2FAFB8); /* two slime tufts */
     br.lost = false;
-    br.body = th_box(scr, 163, 72, 140, 140, 62, 0x2FAFB8); /* a slime blob */
-    th_box(br.body, 20, 14, 34, 12, 6, 0xC8FFFA); /* shine and two bubbles */
-    th_box(br.body, 112, 96, 10, 10, 5, 0x8CEAE4);
-    th_box(br.body, 14, 100, 7, 7, 4, 0x8CEAE4);
-    lv_obj_set_style_border_width(br.body, 4, 0);
-    lv_obj_set_style_border_color(br.body, lv_color_hex(th->accent), 0);
-    for (int i = 0; i < 2; i++) {
-        br.cheek[i] = th_box(br.body, 8 + i * 94, 58, 28, 14, 7, 0xFF5F8A);
-        br.eye[i] = th_box(br.body, 0, 0, 24, 28, 12, 0x102030);
-        th_box(br.eye[i], 12, 3, 8, 8, 4, th_coat_color(th_coat));
-        br.brow[i] = th_box(br.body, 0, 0, 28, 5, 2, 0xE0406A);
-    }
-    br.mouth = th_box(br.body, 0, 0, 30, 7, 10, 0x102030);
-    th_box(br.body, 42, 104, 24, 18, 5, 0xE0406A); /* bow tie */
-    th_box(br.body, 68, 104, 24, 18, 5, 0xE0406A);
-    th_box(br.body, 60, 107, 14, 12, 6, 0xFFD0DC);
+    br.img = lv_image_create(scr);
+    lv_image_set_src(br.img, &art_calm);
+    lv_image_set_pivot(br.img, 100, 148);
     th_box(scr, 20, 190, 426, 24, 8, 0x7A3F2A); /* the counter, with a light edge */
     th_box(scr, 20, 190, 426, 5, 2, 0xC07850);
-    br.glass = th_box(scr, 0, 0, 28, 36, 6, 0x9FE8FF);
-    for (int i = 0; i < 2; i++) {
-        br.hand[i] = th_box(scr, 0, 0, 36, 32, 16, 0x2FAFB8);
-        lv_obj_set_style_border_width(br.hand[i], 3, 0);
-        lv_obj_set_style_border_color(br.hand[i], lv_color_hex(th->accent), 0);
-    }
-    static const struct { int16_t x, y, w, h, r; uint32_t c; } d[] = {
-        {12, 104, 40, 40, 8, 0x1A1030}, {88, 104, 40, 40, 8, 0x1A1030},   /* waistcoat */
-        {40, 98, 24, 12, 3, 0xF4F0FF}, {76, 98, 24, 12, 3, 0xF4F0FF},     /* collar */
-        {34, 112, 7, 7, 4, 0xFFD050}, {99, 112, 7, 7, 4, 0xFFD050},       /* buttons */
-        {34, 126, 7, 7, 4, 0xFFD050}, {99, 126, 7, 7, 4, 0xFFD050},
-        {6, 70, 8, 8, 4, 0xFFD050}, {126, 70, 8, 8, 4, 0xFFD050},         /* earrings */
-        {58, 8, 20, 8, 4, 0x8CEAE4}, {102, 22, 8, 20, 4, 0x8CEAE4},       /* gloss */
-        {6, 44, 7, 16, 4, 0xC8FFFA}};
-    for (unsigned i = 0; i < sizeof d / sizeof *d; i++) th_box(br.body, d[i].x, d[i].y, d[i].w, d[i].h, d[i].r, d[i].c);
-    for (int i = 0; i < 2; i++) th_box(br.eye[i], 4, 16, 5, 5, 3, 0xFFFFFF); /* a second glint */
-    th_box(br.mouth, 6, 0, 6, 6, 2, 0xFFFFFF); /* a little fang */
     bar_mood(BM_CALM, 0);
     bar_tick();
 }
@@ -2115,11 +2046,6 @@ static void yn_open(lv_obj_t *scr)
 /* ================= the remote for an Android phone ================= */
 bool remote_android;
 static lv_obj_t *an_label;
-static void an_open(lv_obj_t *scr)
-{
-    remote_android = true; /* the board takes whoever connects for a remote's host */
-    phone_remote_open(scr);
-}
 
 /* ================= snake: tap to the side you want it to turn to ================= */
 #define SN 13
@@ -3343,9 +3269,6 @@ const app_t apps[] = {
     {.id = "badgeset", .name = "Мой бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = be_open},
     {.id = "counter", .name = "Счётчик", .icon = ICON_STOPWATCH, .color = 0x34C759, .open = ct_open},
     {.id = "yesno", .name = "Да или нет", .icon = ICON_GAME, .color = 0x8050D0, .open = yn_open},
-    {.id = "android", .name = "Android пульт", .icon = ICON_REMOTE, .color = 0x5E5CE6, .open = an_open, .close = phone_remote_close,
-     .button = phone_remote_button,
-     .button_up = phone_remote_button_up, .imu = phone_remote_imu, .gyro = phone_remote_gyro, .awake = true},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -3383,6 +3306,6 @@ const app_t apps[] = {
     {.id = "snake", .name = "Змейка", .icon = ICON_GAME, .color = 0x38C8C0, .open = sn_open, .close = sn_close, .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 14; /* the games above are not in the menu */
+const int app_count = app_total - 13; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }
