@@ -67,7 +67,7 @@ static void theme_load(void)
     int8_t v;
     if (nvs_open("keypet", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_i8(h, "theme", &v) == ESP_OK && v >= 0 && v < TH_COUNT && !themes[v].hidden) theme_select(v), theme_saved = v;
-    if (nvs_get_i8(h, "coat", &v) == ESP_OK) th_coat = v & 3;
+    if (nvs_get_i8(h, "coat", &v) == ESP_OK) th_coat = v & 7;
     if (nvs_get_i8(h, "android", &v) == ESP_OK) remote_android = v;
     nvs_close(h);
 }
