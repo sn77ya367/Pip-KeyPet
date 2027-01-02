@@ -79,6 +79,7 @@ void phone_bt_open(lv_obj_t *scr);
 void phone_bt_close(void);
 void phone_set_privacy(int mode);
 int phone_privacy(void);
+void phone_host_send(int what, int dx, int dy); /* one command to whoever holds the remote */
 extern bool remote_android; /* take an Android phone for a computer, so it gets the remote */
 void phone_on_privacy(void (*cb)(int mode)); /* the host keeps the choice */
 void phone_remote_open(lv_obj_t *scr);

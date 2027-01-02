@@ -31,6 +31,12 @@ const theme_t themes[TH_COUNT] = {
                  .accent = 0xE6D8C3, .good = 0xE6D8C3, .grid = 0x5A3530, .mute = 0x8A6A60, .off = 0x4F2B26, .small = &font_diag_20, .body = &font_diag_28,
                  .digits = &font_diag_96, .big = &font_diag_56, .title = &font_diag_40, .tiny = &font_diag_16, .tiny_bold = &font_diag_16b, .button = &font_diag_20b, .caps = true, .radius = 0, .icons = ICONS_BLOCKS, .clock = CLOCK_BLOCKS,
                  .meter = METER_BLOCKS, .menu = MENU_LIST},
+    [TH_SUNSET] = {.name = "Закат", .bg = 0x2A0E22, .text = 0xFFEFE6, .dim = 0xD8A0A8, .faint = 0x5A2848, .panel = 0x421836,
+                   .accent = 0xFF7A59, .good = 0xFFC857, .grid = 0x5A2848, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20, .body = &font_apple_28, .digits = &font_apple_96,
+                   .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG, .meter = METER_BAR, .menu = MENU_LIST},
+    [TH_CANDY] = {.name = "Конфеты", .bg = 0x301838, .text = 0xFFF0FA, .dim = 0xE0A8D0, .faint = 0x603070, .panel = 0x4A2458,
+                  .accent = 0xFF6FC0, .good = 0x70F0D0, .grid = 0x704080, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20, .body = &font_apple_28, .digits = &font_apple_96,
+                   .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG, .meter = METER_BAR, .menu = MENU_LIST},
     [TH_SEA] = {.name = "Море", .bg = 0x042A4A, .text = 0xE8F6FF, .dim = 0x8FC3E0, .faint = 0x155A80, .panel = 0x0B4068,
                 .accent = 0x27C4F5, .good = 0x4FE3C1, .grid = 0x0E5A8A, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
                 .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
@@ -51,6 +57,8 @@ int theme_index(void);
 uint32_t th_coat_color(int i)
 {
     static const uint32_t c[TH_COUNT][4] = {
+        [TH_SUNSET] = {0xFFFFFF, 0xFFB09A, 0xFF8FC0, 0xC9A8FF},
+        [TH_CANDY] = {0xFFFFFF, 0xFF9EDB, 0x8FF0E0, 0xB8B0FF},
         [TH_SILENCE] = {0xFFFFFF, 0xC8C8C8, 0xFF8A80, 0xFFE0B2},
         [TH_INSTRUMENT] = {0xFFFFFF, 0x8FD8FF, 0x9CF0B0, 0xFF9EC4},
         [TH_APPLE] = {0xFFFFFF, 0x7CC8FF, 0x8CF0A8, 0xFFA8C8},
@@ -59,7 +67,8 @@ uint32_t th_coat_color(int i)
         [TH_SPACE] = {0xFFFFFF, 0xC9A8FF, 0x8FD8FF, 0xFF9EDB},
         [TH_FOREST] = {0xFFFFFF, 0xA8F0A0, 0x7FF0D8, 0xFF9EC4},
     };
-    return c[theme_index()][i & 3];
+    static const uint32_t all[4] = {0xFF5050, 0x50E070, 0x4090FF, 0xB060FF}; /* the same in every style */
+    return (i & 4) ? all[i & 3] : c[theme_index()][i & 3];
 }
 void theme_select(int i) { th = &themes[i >= 0 && i < TH_COUNT ? i : TH_INSTRUMENT]; }
 uint32_t th_mute(void) { return th->mute ? th->mute : th->dim; } /* the terminal's extra inks, or the nearest */

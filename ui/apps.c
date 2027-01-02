@@ -1368,10 +1368,10 @@ static void sb_open(lv_obj_t *scr)
 static void sb_close(void) { lv_timer_delete(sb.timer); }
 
 /* ================= Pip's colour: four that suit the style ================= */
-static lv_obj_t *coat_dot[4];
+static lv_obj_t *coat_dot[8];
 static void coat_paint(void)
 {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         lv_obj_set_style_border_width(coat_dot[i], i == th_coat ? 6 : 0, 0);
         lv_obj_set_style_border_color(coat_dot[i], lv_color_hex(th->accent), 0);
     }
@@ -1380,8 +1380,8 @@ static void coat_pick(lv_event_t *e) { th_coat = (int)(intptr_t)lv_event_get_use
 static void coat_open(lv_obj_t *scr)
 {
     lv_obj_align(th_text(scr, th->small, th->text, "Цвет Пипа"), LV_ALIGN_TOP_MID, 0, 60);
-    for (int i = 0; i < 4; i++) {
-        coat_dot[i] = th_box(scr, 113 + i % 2 * 140, 120 + i / 2 * 140, 100, 100, 50, th_coat_color(i));
+    for (int i = 0; i < 8; i++) {
+        coat_dot[i] = th_box(scr, 63 + i % 4 * 90, 150 + i / 4 * 100, 70, 70, 35, th_coat_color(i));
         lv_obj_add_flag(coat_dot[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(coat_dot[i], coat_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
@@ -2051,14 +2051,61 @@ static void yn_open(lv_obj_t *scr)
 /* ================= the remote for an Android phone ================= */
 bool remote_android;
 static lv_obj_t *an_label;
-static void an_show(void) { lv_label_set_text(an_label, remote_android ? "Включено" : "Выключено"); }
+static lv_timer_t *an_timer;
+static lv_point_t an_last;
+static int an_moved, an_swipe, an_dir;
+static void an_show(void)
+{
+    lv_label_set_text(an_label, !remote_android ? "Выключено" : phone_host_state() == HOST_ON ? "Подключено" : "Ждёт телефон");
+}
 static void an_flip(lv_event_t *e) { remote_android = !remote_android, an_show(); }
+static void an_send(lv_event_t *e) { phone_host_send((int)(intptr_t)lv_event_get_user_data(e), 0, 0); }
+static void an_swipe_go(lv_event_t *e) { an_dir = (int)(intptr_t)lv_event_get_user_data(e), an_swipe = 8; }
+static void an_step(lv_timer_t *t) /* a swipe is a drag of the mouse: press, move in steps, let go */
+{
+    an_show();
+    if (!an_swipe) return;
+    if (an_swipe == 8) phone_host_send(HOST_DOWN, 0, 0);
+    else if (an_swipe > 1) phone_host_send(HOST_MOVE, 0, an_dir * 60);
+    else phone_host_send(HOST_UP, 0, 0), phone_host_send(HOST_MOVE, 0, -an_dir * 360);
+    an_swipe--;
+}
+static void an_pad(lv_event_t *e)
+{
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_PRESSED) an_moved = 0;
+    else if (c == LV_EVENT_PRESSING) {
+        int dx = p.x - an_last.x, dy = p.y - an_last.y;
+        if (an_moved || abs(dx) + abs(dy) < 40) { /* not the jump of a new touch */
+            if (dx || dy) phone_host_send(HOST_MOVE, dx * 3, dy * 3);
+        }
+        an_moved += abs(dx) + abs(dy);
+    } else if (an_moved < 10) phone_host_send(HOST_CLICK, 0, 0);
+    an_last = p;
+}
 static void an_open(lv_obj_t *scr)
 {
-    lv_obj_align(th_text(scr, th->small, th->text, "Пульт для Android"), LV_ALIGN_TOP_MID, 0, 100);
-    an_label = lv_obj_get_child(set_key(scr, 133, 200, 200, "", an_flip, 0), 0);
+    an_label = lv_obj_get_child(set_key(scr, 133, 30, 200, "", an_flip, 0), 0);
+    lv_obj_set_height(lv_obj_get_parent(an_label), 46);
+    lv_obj_t *pad = th_box(scr, 103, 88, 260, 170, 30, 0x14527A);
+    lv_obj_add_flag(pad, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(pad, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_RELEASED, NULL);
+    lv_obj_center(th_text(pad, th->small, 0xFFFFFF, "курсор"));
+    set_key(scr, 73, 270, 155, "Ролик вперёд", an_swipe_go, -1);
+    set_key(scr, 238, 270, 155, "Ролик назад", an_swipe_go, 1);
+    set_key(scr, 73, 340, 100, "Тише", an_send, HOST_VOL_DOWN);
+    set_key(scr, 183, 340, 100, "Пауза", an_send, HOST_PLAY_PAUSE);
+    set_key(scr, 293, 340, 100, "Громче", an_send, HOST_VOL_UP);
+    an_swipe = 0;
     an_show();
+    an_timer = lv_timer_create(an_step, 60, NULL);
 }
+static void an_close(void) { lv_timer_delete(an_timer); }
 
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
@@ -2440,8 +2487,8 @@ static void style_open_term(lv_obj_t *scr)
     st.focus = theme_index();
     style_list();
     for (int k = 0; k < st.n; k++) {
-        int i = st.ids[k], y = 122 + (TH_COUNT - st.n) * 25 + k * 50; /* fewer rows sit in the middle */
-        lv_obj_t *r = st.rows[k] = th_box(scr, 92, y, 282, 44, 0, th->text);
+        int i = st.ids[k], y = 96 + k * 38;
+        lv_obj_t *r = st.rows[k] = th_box(scr, 92, y, 282, 34, 0, th->text);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, style_row, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
@@ -2451,12 +2498,11 @@ static void style_open_term(lv_obj_t *scr)
         st.labels[k] = th_text(r, th->small, th->dim, "");
         st.cursors[k] = th_cursor(r, 12, 16, th->bg);
         /* the theme's own background and accent, framed */
-        st.swatch[k * 3] = (th_cell_t){384, (int16_t)(y + 9), 24, 26, th->mute};
-        st.swatch[k * 3 + 1] = (th_cell_t){386, (int16_t)(y + 11), 9, 22, themes[i].bg};
-        st.swatch[k * 3 + 2] = (th_cell_t){397, (int16_t)(y + 11), 9, 22, themes[i].accent};
+        st.swatch[k * 3] = (th_cell_t){384, (int16_t)(y + 5), 24, 26, th->mute};
+        st.swatch[k * 3 + 1] = (th_cell_t){386, (int16_t)(y + 7), 9, 22, themes[i].bg};
+        st.swatch[k * 3 + 2] = (th_cell_t){397, (int16_t)(y + 7), 9, 22, themes[i].accent};
     }
     th_cells(scr, st.swatch, st.n * 3);
-    th_text_at(scr, th->tiny, th->mute, "лицо пипа не меняется", -1, 331);
     th_footer(scr, TH_UP " применить   " TH_DOWN " назад", 371);
     style_show();
 }
@@ -3206,7 +3252,7 @@ const app_t apps[] = {
     {.id = "badgeset", .name = "Мой бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = be_open},
     {.id = "counter", .name = "Счётчик", .icon = ICON_STOPWATCH, .color = 0x34C759, .open = ct_open},
     {.id = "yesno", .name = "Да или нет", .icon = ICON_GAME, .color = 0x8050D0, .open = yn_open},
-    {.id = "android", .name = "Android", .icon = ICON_BT, .color = 0x30B050, .open = an_open},
+    {.id = "android", .name = "Android пульт", .icon = ICON_BT, .color = 0x30B050, .open = an_open, .close = an_close},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
