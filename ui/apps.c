@@ -1870,20 +1870,31 @@ static void sg_close(void) { lv_anim_delete(&br, bar_melt), lv_timer_delete(sg.t
 
 /* ================= Pip's bar: three glasses of fizz, each drinks one; whoever overflows with hiccups loses ================= */
 static struct {
-    lv_obj_t *info, *cup[3], *lab[3], *go, *change, *card[2], *meter[2];
+    lv_obj_t *info, *cup[3], *lab[3], *go, *change, *card[2], *meter[2], *menu, *hub, *pet, *say, *him_img, *cbtn[6];
     lv_timer_t *timer;
-    int val[3], me, him, cap, round, checks, cools, shuffle, wait, mine;
+    int val[3], me, him, cap, round, shuffle, wait, mine;
+    int have[6], broken;
+    bool dbl, shield;
     bool rerolled, hidden, over;
 } pb;
+static const char *const pb_cards[6] = {"Проверка", "Остыть", "Взять 2", "Разбить", "Двойной", "Щит"};
 static void pb_ui(void)
 {
-    for (int i = 0; i < 3; i++) lv_obj_set_pos(pb.cup[i], 123 + i * 80, 228);
+    int all = 0;
+    for (int i = 0; i < 6; i++) {
+        all += pb.have[i];
+        lv_label_set_text_fmt(lv_obj_get_child(pb.cbtn[i], 0), "%s %d", pb_cards[i], pb.have[i]);
+        lv_obj_set_style_opa(pb.cbtn[i], pb.have[i] ? LV_OPA_COVER : LV_OPA_40, 0);
+    }
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_pos(pb.cup[i], 123 + i * 80, 228);
+        bar_show(pb.cup[i], i != pb.broken);
+    }
     bar_show(pb.go, !pb.hidden && !pb.over);
     bar_show(pb.change, !pb.hidden && !pb.over && !pb.rerolled);
-    bar_show(pb.card[0], pb.hidden && pb.checks && !pb.shuffle && !pb.wait);
-    bar_show(pb.card[1], !pb.over && pb.cools && !pb.shuffle && !pb.wait);
-    lv_label_set_text_fmt(lv_obj_get_child(pb.card[0], 0), "Проверка %d", pb.checks);
-    lv_label_set_text_fmt(lv_obj_get_child(pb.card[1], 0), "Остыть %d", pb.cools);
+    bar_show(pb.card[0], !pb.over && !pb.shuffle && !pb.wait);
+    bar_show(pb.card[1], !pb.shuffle && !pb.wait);
+    lv_label_set_text_fmt(lv_obj_get_child(pb.card[0], 0), "Карты %d", all);
 }
 static void pb_status(const char *what)
 {
@@ -1901,13 +1912,15 @@ static void pb_offer(void)
         lv_label_set_text_fmt(pb.lab[i], "%d", pb.val[i]);
         bar_show(pb.cup[i], true);
     }
-    pb.hidden = false, pb.mine = -1;
+    pb.hidden = false, pb.mine = -1, pb.broken = -1;
     pb_ui();
 }
 static void pb_new(void)
 {
     bar_alive();
-    pb.me = pb.him = 0, pb.cap = 12, pb.round = 1, pb.checks = 1, pb.cools = 1, pb.over = pb.rerolled = false, pb.wait = pb.shuffle = 0;
+    pb.me = pb.him = 0, pb.cap = 12, pb.round = 1, pb.dbl = pb.shield = false, pb.over = pb.rerolled = false, pb.wait = pb.shuffle = 0;
+    for (int i = 0; i < 6; i++) pb.have[i] = i < 2;
+    pb.have[lv_rand(2, 5)]++;
     pb_status("Крепость на стаканах");
     bar_mood(BM_SMUG, 20);
     pb_offer();
@@ -1924,25 +1937,43 @@ static void pb_key(lv_event_t *e)
         pb.rerolled = true;
         pb_offer();
         return;
-    } else if (k == 2) { /* check: one glass shows itself */
-        int i = lv_rand(0, 2);
-        pb.checks--;
-        lv_label_set_text_fmt(pb.lab[i], "%d", pb.val[i]);
-    } else {
-        pb.cools--;
-        pb.me = LV_MAX(pb.me - 5, 0);
-        pb_status("Ты остыл на 5");
     }
     pb_ui();
 }
+static void bar_say_card(const char *t) { pb_status(t); }
+static void pb_card(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (k < 0) { bar_show(pb.menu, false); return; }
+    if (!pb.have[k]) return;
+    if ((k == 0 || k == 3) && (!pb.hidden || pb.broken >= 0)) { bar_say_card("Сначала жми «Взять»"); bar_show(pb.menu, false); return; }
+    pb.have[k]--;
+    bar_show(pb.menu, false);
+    if (k == 0) {
+        int i = lv_rand(0, 2);
+        lv_label_set_text_fmt(pb.lab[i], "%d", pb.val[i]);
+    } else if (k == 1) pb.me = LV_MAX(pb.me - 5, 0), pb_status("Ты остыл на 5");
+    else if (k == 2) pb.have[lv_rand(0, 1)]++, pb.have[lv_rand(3, 5)]++, pb_status("Две карты твои");
+    else if (k == 3) pb.broken = lv_rand(0, 2), pb_status("Дзынь! Стакан разбит"), bar_mood(BM_SHOCK, 12);
+    else if (k == 4) pb.dbl = true, pb_status("Пипу двойная порция"), bar_mood(BM_SHOCK, 12);
+    else pb.shield = true, pb_status("Тебе половина");
+    if (k != 0 && k != 3) { pb_ui(); return; }
+    if (k == 3) bar_show(pb.cup[pb.broken], false), pb_ui();
+}
+
 static void pb_pick(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (pb.over) { pb_new(); return; }
-    if (!pb.hidden || pb.shuffle || pb.wait) return;
+    if (!pb.hidden || pb.shuffle || pb.wait || i == pb.broken) return;
     int k = (i + 1 + lv_rand(0, 1)) % 3;
-    pb.me = LV_MAX(pb.me + pb.val[i], 0);
-    pb.him = LV_MAX(pb.him + pb.val[k], 0);
+    if (k == pb.broken) k = 3 - i - k;
+    int mine = pb.val[i], his = pb.val[k];
+    if (pb.shield && mine > 0) mine /= 2;
+    if (pb.dbl) his *= 2;
+    pb.shield = pb.dbl = false;
+    pb.me = LV_MAX(pb.me + mine, 0);
+    pb.him = LV_MAX(pb.him + his, 0);
     for (int j = 0; j < 3; j++) lv_label_set_text_fmt(pb.lab[j], "%d", pb.val[j]);
     lv_obj_set_pos(pb.cup[i], 123 + i * 80, 262); /* yours comes to you, his goes up to him */
     lv_obj_set_pos(pb.cup[k], 123 + k * 80, 180);
@@ -1970,7 +2001,7 @@ static void pb_step(lv_timer_t *t)
     bool me = pb.me > 10, him = pb.him > pb.cap;
     if (him && !me) {
         if (++pb.round > 3) pb.over = true, pb_status("Пип сдался! Победа"), bar_lose(), pip_game(PIP_GAME_LOST);
-        else pb.him = 0, pb.me = 0, pb.cap += 4, pb.cools = 1, pb_status("Раунд твой!");
+        else pb.him = 0, pb.me = 0, pb.cap += 4, pb.have[1]++, pb_status("Раунд твой!"), bar_show(pb.hub, true);
         bar_mood(BM_DIZZY, pb.over ? 0 : 25);
     } else if (me && !him) {
         pb.over = true, pb_status("Ты лопнул от икоты");
@@ -1978,9 +2009,83 @@ static void pb_step(lv_timer_t *t)
         pip_game(PIP_GAME_WON);
     } else if (me) pb.me = pb.him = 0, pb_status("Ничья, заново");
     else pb_status("Смотри новый набор");
-    pb.checks += lv_rand(0, 1), pb.rerolled = false;
+    pb.have[lv_rand(0, 5)] += lv_rand(0, 1), pb.rerolled = false;
     pb_offer();
 }
+/* the bar between rounds: look around, or go and bother the bartender */
+static void pb_anim_y(void *o, int32_t v) { lv_image_set_scale_y(o, v), lv_image_set_scale_x(o, 512 - v); }
+static void pb_poke(lv_event_t *e)
+{
+    static const char *const lines[3] = {"Погладил. Ещё~", "Ай, щёчки!", "Эй, щекотно!"};
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    int w = p.y < 145 ? 0 : p.y < 215 ? 1 : 2;
+    lv_image_set_src(pb.him_img, w == 0 ? &art_full_happy : w == 1 ? &art_full_shock : &art_full_happy);
+    lv_label_set_text(pb.say, lines[w]);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, pb.him_img);
+    lv_anim_set_exec_cb(&a, pb_anim_y);
+    lv_anim_set_values(&a, 190, 256); /* squashed, then springs back */
+    lv_anim_set_duration(&a, 600);
+    lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
+    lv_anim_start(&a);
+}
+static void pb_go_to(lv_event_t *e)
+{
+    int to = (int)(intptr_t)lv_event_get_user_data(e); /* 0 table, 1 room, 2 bartender, 3 cards */
+    bar_show(pb.hub, to == 1);
+    bar_show(pb.pet, to == 2);
+    bar_show(pb.menu, to == 3);
+    if (to == 2) lv_image_set_src(pb.him_img, &art_full_calm), lv_label_set_text(pb.say, "Ну, чего тебе?~");
+}
+static void pb_look(lv_event_t *e)
+{
+    static const char *const t[3] = {"Бутылки с газировкой. Не трогай", "Автомат играет что-то морское", "Слизень спит. Тсс"};
+    lv_label_set_text(lv_event_get_user_data(e), t[(intptr_t)lv_obj_get_user_data(lv_event_get_target_obj(e))]);
+}
+static lv_obj_t *pb_page(lv_obj_t *scr, uint32_t bg)
+{
+    lv_obj_t *o = th_box(scr, 0, 0, 466, 466, 0, bg);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    return o;
+}
+static void pb_pages(lv_obj_t *scr)
+{
+    pb.hub = pb_page(scr, 0x24142A);
+    lv_obj_t *note = th_text(pb.hub, th->small, 0xFFE8C0, "Тронь что-нибудь");
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 40);
+    static const struct { int16_t x, y, w, h, what; uint32_t c; } d[] = {
+        {70, 100, 200, 10, -1, 0x8A5A34}, {85, 120, 0, 0, -1, 0}, {84, 55 + 20, 22, 26, 0, 0x40C8A0}, {120, 70, 22, 30, 0, 0xE06090},
+        {156, 78, 22, 22, 0, 0xF0C040}, {192, 68, 22, 32, 0, 0x60A0F0}, {300, 110, 90, 140, 1, 0xB03860}, {312, 126, 66, 40, 1, 0xFFD880},
+        {90, 230, 90, 45, 2, 0x38C8C0}, {110, 245, 16, 4, 2, 0x0B2A33}, {145, 245, 16, 4, 2, 0x0B2A33}};
+    for (unsigned i = 0; i < sizeof d / sizeof *d; i++) {
+        if (!d[i].w) continue;
+        lv_obj_t *o = th_box(pb.hub, d[i].x, d[i].y, d[i].w, d[i].h, 10, d[i].c);
+        if (d[i].what < 0) continue;
+        lv_obj_set_user_data(o, (void *)(intptr_t)d[i].what);
+        lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(o, pb_look, LV_EVENT_CLICKED, note);
+    }
+    set_key(pb.hub, 93, 320, 135, "За стол", pb_go_to, 0);
+    set_key(pb.hub, 238, 320, 135, "Бармен", pb_go_to, 2);
+    pb.pet = pb_page(scr, 0x2A1830);
+    pb.him_img = lv_image_create(pb.pet);
+    lv_image_set_src(pb.him_img, &art_full_calm);
+    lv_obj_set_pos(pb.him_img, 133, 80);
+    lv_image_set_pivot(pb.him_img, 100, 232);
+    lv_obj_add_flag(pb.him_img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(pb.him_img, pb_poke, LV_EVENT_PRESSED, NULL);
+    pb.say = th_text(pb.pet, th->small, 0xFFE8C0, "");
+    lv_obj_align(pb.say, LV_ALIGN_TOP_MID, 0, 40);
+    set_key(pb.pet, 163, 345, 140, "Назад", pb_go_to, 1);
+    pb.menu = pb_page(scr, 0x101828);
+    for (int i = 0; i < 6; i++) pb.cbtn[i] = set_key(pb.menu, 78 + i % 2 * 160, 85 + i / 2 * 75, 150, "", pb_card, i);
+    set_key(pb.menu, 163, 330, 140, "Назад", pb_card, -1);
+    bar_show(pb.pet, false);
+    bar_show(pb.menu, false);
+}
+
 static void pb_open(lv_obj_t *scr)
 {
     bar_make(scr);
@@ -2004,13 +2109,14 @@ static void pb_open(lv_obj_t *scr)
     }
     pb.go = set_key(scr, 93, 336, 135, "Взять", pb_key, 0);
     pb.change = set_key(scr, 238, 336, 135, "Сменить", pb_key, 1);
-    pb.card[0] = set_key(scr, 98, 398, 132, "", pb_key, 2);
-    pb.card[1] = set_key(scr, 236, 398, 132, "", pb_key, 3);
+    pb.card[0] = set_key(scr, 98, 398, 132, "", pb_go_to, 3);
+    pb.card[1] = set_key(scr, 236, 398, 132, "Бар", pb_go_to, 1);
     for (int i = 0; i < 2; i++) lv_obj_set_height(pb.card[i], 44), lv_obj_set_y(pb.card[i], 390);
+    pb_pages(scr);
     pb_new();
     pb.timer = lv_timer_create(pb_step, 100, NULL);
 }
-static void pb_close(void) { lv_anim_delete(&br, bar_melt), lv_timer_delete(pb.timer); }
+static void pb_close(void) { lv_anim_delete(pb.him_img, pb_anim_y), lv_anim_delete(&br, bar_melt), lv_timer_delete(pb.timer); }
 
 /* ================= useful: a tally counter and a yes or no ================= */
 static lv_obj_t *ct_label;
