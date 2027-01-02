@@ -1657,15 +1657,63 @@ static void be_open(lv_obj_t *scr)
 
 /* ================= Pip behind the counter, shared by the two table games ================= */
 enum { BM_CALM, BM_SMUG, BM_SHOCK, BM_DIZZY, BM_HAPPY, BM_THINK, BM_DRINK };
-static struct { lv_obj_t *body, *horn[2], *eye[2], *brow[2], *mouth, *cheek[2], *hand[2], *glass; int mood, hold, t; } br;
+static struct { lv_obj_t *body, *horn[2], *eye[2], *brow[2], *mouth, *cheek[2], *hand[2], *glass, *star[3]; int mood, hold, t; bool lost; } br;
 static void bar_mood(int m, int hold) { br.mood = m, br.hold = hold; }
 static int bar_wave(int t) /* -10..10, once in 16 ticks */
 {
     static const int8_t w[] = {0, 4, 7, 9, 10, 9, 7, 4, 0, -4, -7, -9, -10, -9, -7, -4};
     return w[t & 15];
 }
+/* beaten: he reels, stretches up and melts into a puddle, with stars going round. Drawn every frame, so it is smooth */
+static void bar_melt(void *var, int32_t v) /* v: 0..3600 ms */
+{
+    int sway = v < 1000 ? lv_trigo_sin(v * 720 / 1000 % 360) * (1000 - v) / 1000 * 22 / 32767 : 0;
+    int up = v < 900 ? 0 : v < 1400 ? (v - 900) * 30 / 500 : 30; /* a last stretch */
+    int m = v < 1400 ? 0 : v < 2900 ? (v - 1400) * 1000 / 1500 : 1000;
+    m = m * m / 1000 * (3000 - 2 * m) / 1000; /* ease in and out */
+    int w = 140 - up / 2 + m * 130 / 1000, h = 140 + up - m * 132 / 1000, x = 233 + sway, y = 196 - h;
+    lv_obj_set_size(br.body, w, h);
+    lv_obj_set_pos(br.body, x - w / 2, y);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_pos(br.horn[i], x + (i ? w / 2 - 30 : -w / 2 + 6), y - 16 + m * 20 / 1000);
+        lv_obj_set_size(br.eye[i], 24, v < 1400 ? 10 : 5);
+        lv_obj_set_pos(br.eye[i], w / 2 - 42 + i * 60, h / 4);
+        lv_obj_add_flag(br.brow[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(br.hand[i], x + (i ? w / 2 - 14 : -w / 2 - 22), 130 + m * 40 / 1000);
+    }
+    lv_obj_set_size(br.mouth, 26, 22 - m * 14 / 1000);
+    lv_obj_set_pos(br.mouth, w / 2 - 13, h / 2);
+    for (int i = 0; i < 3; i++) {
+        int a = (v / 4 + i * 120) % 360;
+        lv_obj_set_pos(br.star[i], x - 6 + lv_trigo_cos(a) * 66 / 32767, y - 14 + lv_trigo_sin(a) * 16 / 32767);
+    }
+}
+static void bar_lose(void)
+{
+    if (br.lost) return;
+    br.lost = true;
+    for (int i = 0; i < 3; i++) br.star[i] = th_box(lv_obj_get_parent(br.body), 0, 0, 12, 12, 6, 0xFFE060);
+    lv_obj_add_flag(br.glass, LV_OBJ_FLAG_HIDDEN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &br);
+    lv_anim_set_exec_cb(&a, bar_melt);
+    lv_anim_set_values(&a, 0, 3600);
+    lv_anim_set_duration(&a, 3600);
+    lv_anim_start(&a);
+}
+static void bar_alive(void)
+{
+    if (!br.lost) return;
+    br.lost = false;
+    lv_anim_delete(&br, bar_melt);
+    for (int i = 0; i < 3; i++) lv_obj_delete(br.star[i]);
+    for (int i = 0; i < 2; i++) lv_obj_remove_flag(br.brow[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(br.body, 140, 140);
+}
 static void bar_tick(void) /* ten times a second */
 {
+    if (br.lost) return;
     br.t++;
     if (br.hold && !--br.hold) br.mood = BM_CALM;
     int m = br.mood, t = br.t, idle = m == BM_CALM ? t / 60 % 3 : -1; /* at rest: watches, wipes a glass, winks */
@@ -1702,6 +1750,7 @@ static void bar_tick(void) /* ten times a second */
 static void bar_make(lv_obj_t *scr)
 {
     for (int i = 0; i < 2; i++) br.horn[i] = th_box(scr, 0, 0, 24, 48, 12, 0x2FAFB8); /* two slime tufts */
+    br.lost = false;
     br.body = th_box(scr, 163, 72, 140, 140, 62, 0x2FAFB8); /* a slime blob */
     th_box(br.body, 20, 14, 34, 12, 6, 0xC8FFFA); /* shine and two bubbles */
     th_box(br.body, 112, 96, 10, 10, 5, 0x8CEAE4);
@@ -1726,6 +1775,17 @@ static void bar_make(lv_obj_t *scr)
         lv_obj_set_style_border_width(br.hand[i], 3, 0);
         lv_obj_set_style_border_color(br.hand[i], lv_color_hex(th->accent), 0);
     }
+    static const struct { int16_t x, y, w, h, r; uint32_t c; } d[] = {
+        {12, 104, 40, 40, 8, 0x1A1030}, {88, 104, 40, 40, 8, 0x1A1030},   /* waistcoat */
+        {40, 98, 24, 12, 3, 0xF4F0FF}, {76, 98, 24, 12, 3, 0xF4F0FF},     /* collar */
+        {34, 112, 7, 7, 4, 0xFFD050}, {99, 112, 7, 7, 4, 0xFFD050},       /* buttons */
+        {34, 126, 7, 7, 4, 0xFFD050}, {99, 126, 7, 7, 4, 0xFFD050},
+        {6, 70, 8, 8, 4, 0xFFD050}, {126, 70, 8, 8, 4, 0xFFD050},         /* earrings */
+        {58, 8, 20, 8, 4, 0x8CEAE4}, {102, 22, 8, 20, 4, 0x8CEAE4},       /* gloss */
+        {6, 44, 7, 16, 4, 0xC8FFFA}};
+    for (unsigned i = 0; i < sizeof d / sizeof *d; i++) th_box(br.body, d[i].x, d[i].y, d[i].w, d[i].h, d[i].r, d[i].c);
+    for (int i = 0; i < 2; i++) th_box(br.eye[i], 4, 16, 5, 5, 3, 0xFFFFFF); /* a second glint */
+    th_box(br.mouth, 6, 0, 6, 6, 2, 0xFFFFFF); /* a little fang */
     bar_mood(BM_CALM, 0);
     bar_tick();
 }
@@ -1743,7 +1803,7 @@ static struct {
     lv_timer_t *timer;
     uint8_t live[8], have[SG_ITEMS];
     int n, at, me, him, peek, wait, dmg;
-    bool mine, cuffed;
+    bool mine, cuffed, thought;
 } sg;
 static const char *const sg_names[] = {"Лупа", "Пиво", "Цепи", "Пила"};
 static const lv_point_precise_t sg_aims[3][2] = {{{150, 222}, {316, 222}}, {{233, 186}, {233, 262}}, {{233, 252}, {233, 176}}};
@@ -1782,6 +1842,7 @@ static void sg_fire(bool at_me)
 {
     bool live = sg.live[sg.at++], self = at_me == sg.mine;
     sg.aim = at_me ? 1 : 2;
+    sg.thought = false;
     if (live) {
         if (at_me) sg.me -= sg.dmg;
         else sg.him -= sg.dmg;
@@ -1797,7 +1858,8 @@ static void sg_fire(bool at_me)
     if (sg.me <= 0 || sg.him <= 0) {
         bool won = sg.me > 0;
         lv_label_set_text(sg.info, won ? "Ты победил!\nЖми кнопку ниже" : "Пип победил!\nЖми кнопку ниже");
-        bar_mood(won ? BM_DIZZY : BM_HAPPY, 0);
+        bar_mood(BM_HAPPY, 0);
+        if (won) bar_lose();
         pip_game(won ? PIP_GAME_LOST : PIP_GAME_WON);
         sg.mine = true, sg.wait = 0;
     }
@@ -1805,6 +1867,7 @@ static void sg_fire(bool at_me)
 }
 static void sg_new(void)
 {
+    bar_alive();
     sg.me = sg.him = 3, sg.mine = true, sg.cuffed = false, sg.dmg = 1, sg.wait = 0;
     memset(sg.have, 0, sizeof sg.have);
     sg_load();
@@ -1841,9 +1904,9 @@ static void sg_step(lv_timer_t *t)
     if (sg.wait) {
         if (--sg.wait) return;
         sg.aim = 0;
-        if (!sg.mine) bar_mood(BM_THINK, 14), sg.wait = sg.at < sg.n ? 14 : 0;
+        if (!sg.mine && !sg.thought && sg.at < sg.n) sg.thought = true, bar_mood(BM_THINK, 14), sg.wait = 14;
         sg_ui();
-        if (sg.wait) { sg.wait--; return; }
+        if (sg.wait) return;
     }
     if (sg.at >= sg.n) { sg_load(); return; }
     if (!sg.mine) { sg.aim = 0; /* the dealer counts what is left */
@@ -1872,7 +1935,7 @@ static void sg_open(lv_obj_t *scr)
     sg_new();
     sg.timer = lv_timer_create(sg_step, 100, NULL);
 }
-static void sg_close(void) { lv_timer_delete(sg.timer); }
+static void sg_close(void) { lv_anim_delete(&br, bar_melt), lv_timer_delete(sg.timer); }
 
 /* ================= Pip's bar: three glasses of fizz, each drinks one; whoever overflows with hiccups loses ================= */
 static struct {
@@ -1912,6 +1975,7 @@ static void pb_offer(void)
 }
 static void pb_new(void)
 {
+    bar_alive();
     pb.me = pb.him = 0, pb.cap = 12, pb.round = 1, pb.checks = 1, pb.cools = 1, pb.over = pb.rerolled = false, pb.wait = pb.shuffle = 0;
     pb_status("Крепость на стаканах");
     bar_mood(BM_SMUG, 20);
@@ -1974,7 +2038,7 @@ static void pb_step(lv_timer_t *t)
     if (!pb.wait || --pb.wait) return;
     bool me = pb.me > 10, him = pb.him > pb.cap;
     if (him && !me) {
-        if (++pb.round > 3) pb.over = true, pb_status("Пип сдался! Победа"), pip_game(PIP_GAME_LOST);
+        if (++pb.round > 3) pb.over = true, pb_status("Пип сдался! Победа"), bar_lose(), pip_game(PIP_GAME_LOST);
         else pb.him = 0, pb.me = 0, pb.cap += 4, pb.cools = 1, pb_status("Раунд твой!");
         bar_mood(BM_DIZZY, pb.over ? 0 : 25);
     } else if (me && !him) {
@@ -2015,7 +2079,7 @@ static void pb_open(lv_obj_t *scr)
     pb_new();
     pb.timer = lv_timer_create(pb_step, 100, NULL);
 }
-static void pb_close(void) { lv_timer_delete(pb.timer); }
+static void pb_close(void) { lv_anim_delete(&br, bar_melt), lv_timer_delete(pb.timer); }
 
 /* ================= useful: a tally counter and a yes or no ================= */
 static lv_obj_t *ct_label;
@@ -2051,61 +2115,88 @@ static void yn_open(lv_obj_t *scr)
 /* ================= the remote for an Android phone ================= */
 bool remote_android;
 static lv_obj_t *an_label;
-static lv_timer_t *an_timer;
-static lv_point_t an_last;
-static int an_moved, an_swipe, an_dir;
-static void an_show(void)
-{
-    lv_label_set_text(an_label, !remote_android ? "Выключено" : phone_host_state() == HOST_ON ? "Подключено" : "Ждёт телефон");
-}
-static void an_flip(lv_event_t *e) { remote_android = !remote_android, an_show(); }
-static void an_send(lv_event_t *e) { phone_host_send((int)(intptr_t)lv_event_get_user_data(e), 0, 0); }
-static void an_swipe_go(lv_event_t *e) { an_dir = (int)(intptr_t)lv_event_get_user_data(e), an_swipe = 8; }
-static void an_step(lv_timer_t *t) /* a swipe is a drag of the mouse: press, move in steps, let go */
-{
-    an_show();
-    if (!an_swipe) return;
-    if (an_swipe == 8) phone_host_send(HOST_DOWN, 0, 0);
-    else if (an_swipe > 1) phone_host_send(HOST_MOVE, 0, an_dir * 60);
-    else phone_host_send(HOST_UP, 0, 0), phone_host_send(HOST_MOVE, 0, -an_dir * 360);
-    an_swipe--;
-}
-static void an_pad(lv_event_t *e)
-{
-    lv_point_t p;
-    lv_indev_get_point(lv_indev_active(), &p);
-    lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_PRESSED) an_moved = 0;
-    else if (c == LV_EVENT_PRESSING) {
-        int dx = p.x - an_last.x, dy = p.y - an_last.y;
-        if (an_moved || abs(dx) + abs(dy) < 40) { /* not the jump of a new touch */
-            if (dx || dy) phone_host_send(HOST_MOVE, dx * 3, dy * 3);
-        }
-        an_moved += abs(dx) + abs(dy);
-    } else if (an_moved < 10) phone_host_send(HOST_CLICK, 0, 0);
-    an_last = p;
-}
 static void an_open(lv_obj_t *scr)
 {
-    an_label = lv_obj_get_child(set_key(scr, 133, 30, 200, "", an_flip, 0), 0);
-    lv_obj_set_height(lv_obj_get_parent(an_label), 46);
-    lv_obj_t *pad = th_box(scr, 103, 88, 260, 170, 30, 0x14527A);
-    lv_obj_add_flag(pad, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(pad, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(pad, an_pad, LV_EVENT_RELEASED, NULL);
-    lv_obj_center(th_text(pad, th->small, 0xFFFFFF, "курсор"));
-    set_key(scr, 73, 270, 155, "Ролик вперёд", an_swipe_go, -1);
-    set_key(scr, 238, 270, 155, "Ролик назад", an_swipe_go, 1);
-    set_key(scr, 73, 340, 100, "Тише", an_send, HOST_VOL_DOWN);
-    set_key(scr, 183, 340, 100, "Пауза", an_send, HOST_PLAY_PAUSE);
-    set_key(scr, 293, 340, 100, "Громче", an_send, HOST_VOL_UP);
-    an_swipe = 0;
-    an_show();
-    an_timer = lv_timer_create(an_step, 60, NULL);
+    remote_android = true; /* the board takes whoever connects for a remote's host */
+    phone_remote_open(scr);
 }
-static void an_close(void) { lv_timer_delete(an_timer); }
+
+/* ================= snake: tap to the side you want it to turn to ================= */
+#define SN 13
+#define SN_C 22
+static struct { uint8_t x[SN * SN], y[SN * SN]; int len, dx, dy, ax, ay; bool over; lv_obj_t *box, *info; lv_timer_t *timer; } sn;
+static void sn_food(void)
+{
+    bool hit = true;
+    while (hit) {
+        sn.ax = lv_rand(0, SN - 1), sn.ay = lv_rand(0, SN - 1), hit = false;
+        for (int i = 0; i < sn.len; i++) hit |= sn.x[i] == sn.ax && sn.y[i] == sn.ay;
+    }
+}
+static void sn_new(void)
+{
+    sn.len = 3, sn.dx = 1, sn.dy = 0, sn.over = false;
+    for (int i = 0; i < 3; i++) sn.x[i] = 5 - i, sn.y[i] = 6;
+    sn_food();
+    lv_label_set_text(sn.info, "Счёт: 0");
+}
+static void sn_step(lv_timer_t *t)
+{
+    if (sn.over) return;
+    int x = sn.x[0] + sn.dx, y = sn.y[0] + sn.dy;
+    bool hit = x < 0 || y < 0 || x >= SN || y >= SN;
+    for (int i = 0; i < sn.len - 1; i++) hit |= sn.x[i] == x && sn.y[i] == y;
+    if (hit) {
+        sn.over = true;
+        lv_label_set_text_fmt(sn.info, "Счёт: %d. Жми поле", sn.len - 3);
+        pip_game(PIP_GAME_LOST);
+        return;
+    }
+    bool eat = x == sn.ax && y == sn.ay;
+    if (eat) sn.len++;
+    for (int i = sn.len - 1; i > 0; i--) sn.x[i] = sn.x[i - 1], sn.y[i] = sn.y[i - 1];
+    sn.x[0] = x, sn.y[0] = y;
+    if (eat) sn_food(), lv_label_set_text_fmt(sn.info, "Счёт: %d", sn.len - 3);
+    lv_obj_invalidate(sn.box);
+}
+static void sn_draw(lv_event_t *e)
+{
+    lv_area_t o;
+    lv_obj_get_coords(sn.box, &o);
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = 7;
+    for (int i = -1; i < sn.len; i++) {
+        int x = o.x1 + (i < 0 ? sn.ax : sn.x[i]) * SN_C, y = o.y1 + (i < 0 ? sn.ay : sn.y[i]) * SN_C;
+        d.bg_color = lv_color_hex(i < 0 ? 0xFF5060 : i ? 0x38C8C0 : 0xB8FFF8);
+        lv_area_t a = {x + 1, y + 1, x + SN_C - 2, y + SN_C - 2};
+        lv_draw_rect(lv_event_get_layer(e), &d, &a);
+    }
+}
+static void sn_tap(lv_event_t *e)
+{
+    if (sn.over) { sn_new(); return; }
+    lv_point_t p;
+    lv_area_t o;
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_obj_get_coords(sn.box, &o);
+    int x = p.x - o.x1 - sn.x[0] * SN_C - SN_C / 2, y = p.y - o.y1 - sn.y[0] * SN_C - SN_C / 2;
+    if (sn.dx) sn.dy = y < 0 ? -1 : 1, sn.dx = 0;
+    else sn.dx = x < 0 ? -1 : 1, sn.dy = 0;
+}
+static void sn_open(lv_obj_t *scr)
+{
+    sn.info = th_text(scr, th->small, th->text, "");
+    lv_obj_align(sn.info, LV_ALIGN_TOP_MID, 0, 48);
+    sn.box = th_box(scr, (SCR - SN * SN_C) / 2, 90, SN * SN_C, SN * SN_C, 8, 0x101828);
+    lv_obj_add_flag(sn.box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(sn.box, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(sn.box, sn_tap, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(sn.box, sn_draw, LV_EVENT_DRAW_MAIN_END, NULL);
+    sn_new();
+    sn.timer = lv_timer_create(sn_step, 350, NULL);
+}
+static void sn_close(void) { lv_timer_delete(sn.timer); }
 
 /* ================= stopwatch: top button starts and marks laps, bottom resets; tap pauses ================= */
 
@@ -3252,7 +3343,9 @@ const app_t apps[] = {
     {.id = "badgeset", .name = "Мой бейдж", .icon = ICON_BADGE, .color = 0x6D7CFF, .open = be_open},
     {.id = "counter", .name = "Счётчик", .icon = ICON_STOPWATCH, .color = 0x34C759, .open = ct_open},
     {.id = "yesno", .name = "Да или нет", .icon = ICON_GAME, .color = 0x8050D0, .open = yn_open},
-    {.id = "android", .name = "Android пульт", .icon = ICON_BT, .color = 0x30B050, .open = an_open, .close = an_close},
+    {.id = "android", .name = "Android пульт", .icon = ICON_REMOTE, .color = 0x5E5CE6, .open = an_open, .close = phone_remote_close,
+     .button = phone_remote_button,
+     .button_up = phone_remote_button_up, .imu = phone_remote_imu, .gyro = phone_remote_gyro, .awake = true},
     {.id = "notify", .name = "Уведомления", .icon = ICON_BELL, .color = 0xFF375F, .open = phone_notify_open, .close = phone_notify_close,
      .button = phone_notify_button, .vertical = true},
     {.id = "music", .name = "Музыка", .icon = ICON_MUSIC, .color = 0xFF375F, .open = phone_music_open, .close = phone_music_close,
@@ -3287,8 +3380,9 @@ const app_t apps[] = {
      .button = rx_button, .group = "games"},
     {.id = "water", .name = "Дробовик", .icon = ICON_GAME, .color = 0xB03030, .open = sg_open, .close = sg_close, .group = "games"},
     {.id = "glasses", .name = "Бар Пипа", .icon = ICON_GAME, .color = 0x8050D0, .open = pb_open, .close = pb_close, .group = "games"},
+    {.id = "snake", .name = "Змейка", .icon = ICON_GAME, .color = 0x38C8C0, .open = sn_open, .close = sn_close, .group = "games"},
 };
 const int app_total = sizeof apps / sizeof apps[0];
-const int app_count = app_total - 13; /* the games above are not in the menu */
+const int app_count = app_total - 14; /* the games above are not in the menu */
 
 void apps_init(void) { lv_timer_create(timer_watch, 250, NULL); }

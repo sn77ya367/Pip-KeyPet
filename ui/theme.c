@@ -33,7 +33,7 @@ const theme_t themes[TH_COUNT] = {
                  .meter = METER_BLOCKS, .menu = MENU_LIST},
     [TH_SUNSET] = {.name = "Закат", .bg = 0x2A0E22, .text = 0xFFEFE6, .dim = 0xD8A0A8, .faint = 0x5A2848, .panel = 0x421836,
                    .accent = 0xFF7A59, .good = 0xFFC857, .grid = 0x5A2848, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20, .body = &font_apple_28, .digits = &font_apple_96,
-                   .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG, .meter = METER_BAR, .menu = MENU_LIST},
+                   .radius = 22, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG, .meter = METER_BAR, .menu = MENU_LIST},
     [TH_CANDY] = {.name = "Конфеты", .bg = 0x301838, .text = 0xFFF0FA, .dim = 0xE0A8D0, .faint = 0x603070, .panel = 0x4A2458,
                   .accent = 0xFF6FC0, .good = 0x70F0D0, .grid = 0x704080, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20, .body = &font_apple_28, .digits = &font_apple_96,
                    .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG, .meter = METER_BAR, .menu = MENU_LIST},
@@ -43,11 +43,11 @@ const theme_t themes[TH_COUNT] = {
                 .meter = METER_BAR, .menu = MENU_LIST},
     [TH_SPACE] = {.name = "Космос", .bg = 0x0A0620, .text = 0xF0EAFF, .dim = 0xA89CD0, .faint = 0x3A2C6A, .panel = 0x1C1244,
                   .accent = 0xB58CFF, .good = 0x6FE8D0, .grid = 0xB0A8E0, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
-                  .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
+                  .body = &font_apple_28, .digits = &font_apple_96, .radius = 6, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
                   .meter = METER_BAR, .menu = MENU_LIST},
     [TH_FOREST] = {.name = "Лес", .bg = 0x0A2416, .text = 0xEAF8E8, .dim = 0x94BFA0, .faint = 0x21503A, .panel = 0x153A26,
                    .accent = 0x6FD67A, .good = 0xB8E86A, .grid = 0x1F5A38, .small = &font_apple_20, .tiny = &font_apple_20, .tiny_bold = &font_apple_20,
-                   .body = &font_apple_28, .digits = &font_apple_96, .radius = LV_RADIUS_CIRCLE, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
+                   .body = &font_apple_28, .digits = &font_apple_96, .radius = 14, .icons = ICONS_OUTLINE, .clock = CLOCK_BIG,
                    .meter = METER_BAR, .menu = MENU_LIST},
 };
 
@@ -76,6 +76,24 @@ uint32_t th_off(void) { return th->off ? th->off : th->faint; }
 int theme_index(void) { return (int)(th - themes); }
 
 /* UTF-8 upper case for Latin and Russian, which is all the UI writes */
+static bool art(const theme_t *t, int x, int y) /* a picture behind each style */
+{
+    int i = t - themes;
+#define IN(cx, cy, r) ((x - (cx)) * (x - (cx)) + (y - (cy)) * (y - (cy)) < (r) * (r))
+    if (i == TH_SEA) /* fish and bubbles */
+        return ((IN(70, 150, 12) || (x > 80 && x < 96 && abs(y - 150) < x - 80)) || (IN(400, 290, 10) && !IN(400, 290, 7)) || (IN(418, 262, 6) && !IN(418, 262, 4)) || (IN(52, 296, 7) && !IN(52, 296, 5)));
+    if (i == TH_SPACE) /* a ringed planet and a moon */
+        return IN(390, 140, 26) || (abs(y - 140 - (x - 390) / 4) < 3 && abs(x - 390) < 48) || (IN(70, 300, 20) && !IN(79, 293, 18));
+    if (i == TH_FOREST) /* a crescent and fireflies */
+        return (IN(80, 130, 22) && !IN(91, 122, 20)) || IN(404, 180, 4) || IN(380, 250, 3) || IN(52, 240, 3) || IN(420, 300, 4);
+    if (i == TH_SUNSET) /* a striped sun going down */
+        return IN(233, 460, 120) && (y / 9) % 2;
+    if (i == TH_CANDY) /* polka dots */
+        return IN((x / 70) * 70 + 35 + (y / 70 & 1) * 20, (y / 70) * 70 + 35, 6);
+    return false;
+#undef IN
+}
+
 static void caps(char *out, const char *text, int max) /* every case pair is the same length, so it works in place too */
 {
     const unsigned char *s = (const unsigned char *)text;
@@ -160,7 +178,7 @@ void th_screen(lv_obj_t *scr)
         uint16_t *px = (uint16_t *)grid_bg->data;
         uint32_t stride = grid_bg->header.stride / 2;
         for (int y = 0; y < SCR; y++)
-            for (int x = 0; x < SCR; x++) /* a 2x2 dot in the gap between cells, which start at 9 + 11k */
+            for (int x = 0; x < SCR; x++) { /* a 2x2 dot in the gap between cells, which start at 9 + 11k */
                 if (th == &themes[TH_SEA]) { /* rows of waves, only low down so text stays readable */
                     int t = (x + y / 3) % 48, w = (t < 24 ? t : 48 - t) / 4;
                     px[y * stride + x] = y > 300 && (y + w) % 28 < 3 ? dot : bg;
@@ -171,7 +189,9 @@ void th_screen(lv_obj_t *scr)
                     int t = x % 58, d = t < 29 ? 29 - t : t - 29;
                     px[y * stride + x] = y > 340 + d * 2 ? dot : bg;
                 } else
-                px[y * stride + x] = (x % 11 == 7 || x % 11 == 8) && (y % 11 == 7 || y % 11 == 8) ? dot : bg;
+                px[y * stride + x] = th == &themes[TH_CANDY] ? bg : (x % 11 == 7 || x % 11 == 8) && (y % 11 == 7 || y % 11 == 8) ? dot : bg;
+                if (art(th, x, y)) px[y * stride + x] = dot;
+            }
     }
     lv_obj_set_style_bg_image_src(scr, grid_bg, 0);
     lv_obj_set_style_bg_image_tiled(scr, false, 0);
